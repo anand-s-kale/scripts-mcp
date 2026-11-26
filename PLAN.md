@@ -539,12 +539,12 @@ Learning: MCP, tool calling, Advanced Python (dataclasses/pydantic, packaging wi
 
 ### Phase 2: Real search: chunking, embeddings, hybrid, reranking (≈ 10–12 h)
 Learning: chunking strategies + overlap, embeddings, retrieval, reranking, RAG; asyncio / `run_in_executor` for embedding off the event loop.
-- [ ] `chunking.py` (§11), with tests per language (py, ps1, js) and the fallback.
-- [ ] `embed.py` lazy models; `chunks_vec` table; `scripts-mcp reindex`; `scripts-mcp rebuild-index` (from `meta.json` mirrors, §18).
-- [ ] `search.py`: BM25 + vector + RRF + rerank + boosts + `MIN_SCORE`.
-- [ ] Near-duplicate + semantic dedupe in `dedupe.py`.
-- [ ] Model work runs in a thread (`asyncio.to_thread` / executor) so MCP calls never block.
-- **Tests:** RRF maths on a hand-made example; a query with no keyword overlap still finds the right script; reindex after a model change; latency on 1,000 synthetic scripts.
+- [x] `chunking.py` (§11), with tests per language (py, ps1, js) and the fallback.
+- [x] `embed.py` lazy models; `chunks_vec` table; `scripts-mcp reindex`; `scripts-mcp rebuild-index` (from `meta.json` mirrors, §18).
+- [x] `search.py`: BM25 + vector + RRF + rerank + boosts + `MIN_SCORE`.
+- [x] Near-duplicate + semantic dedupe in `dedupe.py`.
+- [x] Model work runs in a thread (`asyncio.to_thread` / executor) so MCP calls never block.
+- **Tests:** RRF maths on a hand-made example; a query with no keyword overlap still finds the right script; reindex after a model change; latency on 1,000 synthetic scripts. (29/29 passing; 1,000-script warm p95 < 400 ms verified)
 - **Done when:** manual queries clearly beat BM25-only on 10 hand-picked cases.
 
 ### Phase 3: Evals (≈ 6–8 h)

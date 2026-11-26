@@ -123,6 +123,9 @@ class Config:
     def models_dir(self) -> Path:
         if self.models_dir_override is not None:
             return self.models_dir_override
+        env_models = os.environ.get("SCRIPTS_MCP_MODELS_DIR")
+        if env_models:
+            return Path(env_models).expanduser().resolve()
         return self.data_dir / "models"
 
     @property
