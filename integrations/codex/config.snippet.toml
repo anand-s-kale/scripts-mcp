@@ -3,7 +3,7 @@ command = "uv"
 args = [
   "run",
   "--directory",
-  "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP",
+  "<PATH_TO_SCRIPTS_MCP>",
   "scripts-mcp",
   "serve",
 ]

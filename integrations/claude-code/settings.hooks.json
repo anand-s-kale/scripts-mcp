@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP\\.venv\\Scripts\\scripts-mcp.exe hook pre-write"
+            "command": "<PATH_TO_SCRIPTS_MCP>\\.venv\\Scripts\\scripts-mcp.exe hook pre-write"
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP\\.venv\\Scripts\\scripts-mcp.exe hook searched"
+            "command": "<PATH_TO_SCRIPTS_MCP>\\.venv\\Scripts\\scripts-mcp.exe hook searched"
           }
         ]
       },
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP\\.venv\\Scripts\\scripts-mcp.exe hook track-file"
+            "command": "<PATH_TO_SCRIPTS_MCP>\\.venv\\Scripts\\scripts-mcp.exe hook track-file"
           }
         ]
       }
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP\\.venv\\Scripts\\scripts-mcp.exe hook capture"
+            "command": "<PATH_TO_SCRIPTS_MCP>\\.venv\\Scripts\\scripts-mcp.exe hook capture"
           }
         ]
       }

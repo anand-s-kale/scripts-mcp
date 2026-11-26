@@ -371,7 +371,7 @@ Search (`search.py`):
 
 **Claude Code** (user scope, all projects):
 ```powershell
-claude mcp add scripts --scope user -- uv run --directory "C:\Users\Anand\OneDrive - Xalta Technology Services Pvt Ltd\Desktop\SelfProjects\ScriptsMCP" scripts-mcp serve
+claude mcp add scripts --scope user -- uv run --directory "<PATH_TO_SCRIPTS_MCP>" scripts-mcp serve
 ```
 
 **Antigravity**: Agent panel → `...` → MCP Servers → Manage → View raw config (`mcp_config.json`). Add:
@@ -380,7 +380,7 @@ claude mcp add scripts --scope user -- uv run --directory "C:\Users\Anand\OneDri
   "mcpServers": {
     "scripts": {
       "command": "uv",
-      "args": ["run", "--directory", "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP", "scripts-mcp", "serve"],
+      "args": ["run", "--directory", "<PATH_TO_SCRIPTS_MCP>", "scripts-mcp", "serve"],
       "env": { "SCRIPTS_MCP_AGENT": "antigravity" }
     }
   }
@@ -392,7 +392,7 @@ claude mcp add scripts --scope user -- uv run --directory "C:\Users\Anand\OneDri
 ```toml
 [mcp_servers.scripts]
 command = "uv"
-args = ["run", "--directory", "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP", "scripts-mcp", "serve"]
+args = ["run", "--directory", "<PATH_TO_SCRIPTS_MCP>", "scripts-mcp", "serve"]
 env = { SCRIPTS_MCP_AGENT = "codex" }
 ```
 
