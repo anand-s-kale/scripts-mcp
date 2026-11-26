@@ -161,6 +161,43 @@ def eval_tokens(
     typer.echo(summarize_transcripts(transcripts))
 
 
+@app.command()
+def curate(
+    step: Annotated[str | None, typer.Option(help="Run a single curator step.")] = None,
+    dry_run: Annotated[bool, typer.Option(help="Preview changes without modifying data.")] = False,
+) -> None:
+    """Run the nightly curator pipeline."""
+    import json
+
+    from scripts_mcp.config import Config
+    from scripts_mcp.curator.run import run_curator
+
+    res = run_curator(Config(), step=step, dry_run=dry_run)
+    typer.echo(json.dumps(res, indent=2, default=str))
+
+
+@app.command("install-schedule")
+def install_schedule_cmd(
+    dry_run: Annotated[bool, typer.Option(help="Print schtasks command without running.")] = False,
+) -> None:
+    """Install the Windows Task Scheduler nightly curator job."""
+    from scripts_mcp.curator.schedule import install_schedule
+
+    cmd = install_schedule(dry_run=dry_run)
+    typer.echo(" ".join(cmd))
+
+
+@app.command("uninstall-schedule")
+def uninstall_schedule_cmd(
+    dry_run: Annotated[bool, typer.Option(help="Print schtasks command without running.")] = False,
+) -> None:
+    """Uninstall the Windows Task Scheduler nightly curator job."""
+    from scripts_mcp.curator.schedule import uninstall_schedule
+
+    cmd = uninstall_schedule(dry_run=dry_run)
+    typer.echo(" ".join(cmd))
+
+
 @hook_app.command("pre-write")
 def hook_pre_write() -> None:
     """PreToolUse Write hook."""

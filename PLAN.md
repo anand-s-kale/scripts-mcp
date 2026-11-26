@@ -557,12 +557,12 @@ Learning: evals, measuring hallucination/grounding, experiment design.
 
 ### Phase 4: Curator (≈ 10–12 h)
 Learning: SLMs, quantisation, structured output / JSON mode, agents, DSA (MinHash/LSH, union-find clustering).
-- [ ] Install Ollama, pull the model (`ollama pull qwen2.5-coder:7b`).
-- [ ] `curator/` steps 1–8 (§13), each runnable with `--step`.
-- [ ] `scripts-mcp curate --dry-run` prints what would change.
-- [ ] Task Scheduler entry (an `install-schedule` CLI command that calls `schtasks /Create ...`, plus `uninstall-schedule`).
-- **Tests:** model calls mocked; invalid JSON retry path; proposals never touch trusted versions; lock file prevents two runs.
-- **Done when:** a week of nightly runs with clean reports, and at least one accepted generalisation (a hard-coded value turned into a parameter).
+- [ ] Install Ollama, pull the model (`ollama pull qwen2.5-coder:7b`). *(Ollama not installed yet; `ollama` Python client installed and tested with mocks.)*
+- [x] `curator/` steps 1–8 (§13), each runnable with `--step`.
+- [x] `scripts-mcp curate --dry-run` prints what would change.
+- [x] Task Scheduler entry (an `install-schedule` CLI command that calls `schtasks /Create ...`, plus `uninstall-schedule`).
+- **Tests:** model calls mocked; invalid JSON retry path; proposals never touch trusted versions; lock file prevents two runs. (37/37 passing)
+- **Done when:** a week of nightly runs with clean reports, and at least one accepted generalisation (a hard-coded value turned into a parameter). *(Live Ollama week-long run pending Ollama installation.)*
 
 ### Phase 5: Windows app (≈ 15–20 h)
 Learning: FastAPI services, async, UI design system.
