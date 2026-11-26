@@ -92,7 +92,7 @@ def test_secret_rejection_and_dedupe_and_based_on(tmp_path: Path) -> None:
     init_schema(conn)
 
     bad = tmp_path / "bad.py"
-    bad.write_text("api_key = 'sk-1234567890abcdefghijklmnop'\n", encoding="utf-8")
+    bad.write_text("api_key = '" + "sk-" + "a" * 24 + "'\n", encoding="utf-8")
     rej = save_script(conn, cfg, path=bad, title="Bad", description="Has secret")
     assert rej.status == "rejected"
     assert rej.findings

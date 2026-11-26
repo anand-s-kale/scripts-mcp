@@ -58,7 +58,9 @@ def test_inbox_secret_rejected_and_synthetic_query_indexed(tmp_path: Path) -> No
     # Bad inbox item with secret -> moved to inbox/_rejected/
     bad_dir = cfg.inbox_dir / "deadbeef0001"
     bad_dir.mkdir(parents=True)
-    (bad_dir / "script.py").write_text("key = 'sk-1234567890abcdefghijklmnop'\n", encoding="utf-8")
+    (bad_dir / "script.py").write_text(
+        "key = '" + "sk-" + "a" * 24 + "'\n", encoding="utf-8"
+    )
 
     # Good inbox item -> described + synthetic_query chunk indexed
     good_dir = cfg.inbox_dir / "deadbeef0002"
