@@ -224,7 +224,7 @@ CREATE TABLE chunks (
   chunk_id    INTEGER PRIMARY KEY,
   script_id   TEXT NOT NULL REFERENCES scripts(id),
   ver         INTEGER NOT NULL,
-  kind        TEXT NOT NULL,               -- 'summary' | 'function' | 'class' | 'module' | 'window'
+  kind        TEXT NOT NULL,               -- 'summary' | 'function' | 'class' | 'module' | 'window' | 'synthetic_query'
   name        TEXT,                        -- function/class name if any
   start_line  INTEGER, end_line INTEGER,
   text        TEXT NOT NULL                -- text that was embedded
@@ -267,7 +267,7 @@ Each hit:
 ```
 - `hint` is one line, e.g. `"Use copy_script(id, dest_dir) then edit; do not retype the code."` or `"No good match (best score 0.21). Write a new script, then call save_script."`
 - **No-match threshold**: if the best rerank score is below `config.MIN_SCORE` (start at 0.35, tune in Phase 3), return `hits: []` and the "write a new one" hint. Returning a weak match costs more tokens than it saves.
-- Ranking boosts after rerank: `trusted` ×1.0, `inbox` ×0.7, `broken` excluded, `deprecated` excluded; small boost for `success_rate` and recency. Keep the formula in `search.py` with constants in `config.py`.
+- **Score normalization & ranking boosts**: Normalize raw cross-encoder logits (e.g. from `ms-marco-MiniLM-L-6-v2`) with a sigmoid (`1 / (1 + exp(-logit))`) into `(0, 1)` **before** applying `MIN_SCORE` and multiplicative trust boosts (`trusted` ×1.0, `inbox` ×0.7, `broken` excluded, `deprecated` excluded), so negative logits never invert the ranking; add a small boost for `success_rate` and recency. Keep the formula in `search.py` with constants in `config.py`.
 - Logs a `find` event with the query and the returned ids.
 
 ### 8.2 `get_script`
@@ -298,7 +298,7 @@ Pipeline (`ingest.py`), in this order:
 2. **Secret scan** (§9). If anything is found → `rejected` and list the line numbers (never the values).
 3. Detect language from extension if not given.
 4. Extract deps (Python: imports minus stdlib, via `sys.stdlib_module_names`; JS: `require`/`import`; PowerShell: `Import-Module`).
-5. **Dedupe** (§10). Exact hash match → `duplicate` + existing id. Near-duplicate of `based_on` or of a hit → save as **new version** of that script. Otherwise a new script.
+5. **Dedupe** (§10). Exact hash match → `duplicate` + existing id. If `based_on` is explicitly provided and valid → save as **new version** of that script. Other near-duplicates → save as `inbox` linked to the candidate so the Phase 4 curator can propose a merge (never silently version an unrelated script). Otherwise a new script.
 6. If `collection` is missing, put it in `uncategorised` (the curator moves it later).
 7. Write files + `meta.json`, chunk, embed, index. Status `inbox`.
 
@@ -348,6 +348,7 @@ For every script version create:
 2. **One chunk per top-level function/class** (tree-sitter), text = `"{name}\n{docstring}\n{signature}\n{first 30 lines of body}"`.
 3. **Fallback** when no parser or no functions: windows of 60 lines with 10 lines overlap.
 4. Do not create code chunks for files under 40 lines. The summary chunk is enough.
+5. **Phase 4 `synthetic_query` chunk** (MeMo-inspired index-time query expansion): the curator generates 3–5 natural-language trigger phrasings plus surfaced library/entity aliases per script and indexes them alongside `summary` in `chunks_fts` and `chunks_vec`.
 
 Embedding:
 - Lazy-load models on the first search (keeps server start under 1 s). Cache model files in `%USERPROFILE%\.scripts-mcp\models\` (`cache_dir` argument).
@@ -440,7 +441,7 @@ Each hook reads the hook JSON from **stdin** (`session_id`, `cwd`, `tool_name`, 
 | `track-file` | If the path is a script file outside the library, add it to `candidates` in the session state, with its sha256. |
 | `capture` | For each candidate that still exists and was not captured at this sha: copy it to `inbox\<sha12>\` with `capture.json` `{session_id, cwd, original_path, agent:"claude-code", captured_at}`. **Do not ingest here** (hooks must finish in < 1 s). The curator ingests the inbox. |
 
-Hook speed rule: the hook commands must **not** import `fastembed` or open models. Keep `hooks.py` import-light. Measure: each hook < 300 ms.
+Hook speed rule: the hook commands must **not** import `fastembed` or open models. Keep `hooks.py` import-light. Measure: each hook < 300 ms. On Windows, invoke the installed `.venv\Scripts\scripts-mcp.exe` (or `uv tool install -e .`) directly in `settings.hooks.json` rather than `uv run` on every hook call so startup stays under 300 ms.
 
 Escape hatch: environment variable `SCRIPTS_MCP_HOOKS=off` disables all hooks.
 
@@ -455,7 +456,7 @@ Uses **Ollama** with a small quantised coder model. Start with `qwen2.5-coder:7b
 Steps, in order (each one is a separate function, can run alone with `--step`):
 
 1. **Backup**: copy `index.db` to `backups\` (keep the last 14).
-2. **Ingest inbox**: run `save_script` logic on each inbox item. Ask the model for `title`, `description` (≤ 300 chars), `usage`, `params`, `tags`, `collection` from the fixed taxonomy (step 3). Secret-scan first; rejected items move to `inbox\_rejected\`.
+2. **Ingest inbox**: run `save_script` logic on each inbox item. Ask the model for `title`, `description` (≤ 300 chars), `usage`, `params`, `tags`, `collection` from the fixed taxonomy (step 3), plus 3–5 synthetic user queries and surfaced entities/libraries (MeMo-style index-time query expansion) stored as a `synthetic_query` chunk. Secret-scan first; rejected items move to `inbox\_rejected\`.
 3. **Group into collections**: taxonomy file `%USERPROFILE%\.scripts-mcp\taxonomy.yaml` (seed: `excel, word, pdf, csv-data, files-folders, http-api, web-scraping, git, windows-system, powershell-admin, images, text-processing, database, testing, android-adb, ai-llm, misc`). The model picks one. A new collection is only **proposed**, never created by itself.
 4. **Find duplicates**: MinHash + cosine (§10) over all trusted + inbox scripts. Union-find to build duplicate groups. For each group, write a **merge proposal** (keep the one with the best success rate; others → `deprecated` with an alias).
 5. **Generalise** (the "Hello World → Anand" step): for trusted scripts with hard-coded literals (paths, names, sheet titles, URLs), ask the model to turn them into CLI arguments with the old values as defaults. Write the result into `proposals\<id>\` with a diff. **Only auto-accept** if: it parses (ruff), the existing test passes, and a dry-run `--help` works. Otherwise leave it for your review.
@@ -505,7 +506,8 @@ Safety rules for the curator:
 ## 16. Fine-tuning (Phase 6, optional)
 After ~3 months of use, `events` holds real `(query → copied script → worked)` triples.
 - Export them as training pairs; keep 20% as a test set.
-- Fine-tune the embedding model (sentence-transformers, contrastive loss with hard negatives taken from wrong top hits), **or** a LoRA on the curator model for better descriptions.
+- Option A — **Embedding / Curator LoRA**: Fine-tune the embedding model (sentence-transformers, contrastive loss with hard negatives taken from wrong top hits), **or** a LoRA on the curator model for better descriptions.
+- Option B — **MeMo-style Memory Model** (inspired by `arXiv:2605.15156`): SFT/LoRA a small 1.5B–3B model on the script catalog + synthetic QA + `events` logs (with continual updates via TIES/DARE model merging). Validate any returned script IDs against SQLite, and benchmark head-to-head against Phase 3's hybrid RAG on `evals/retrieval.jsonl` and `evals/tokens.py`.
 - Ship only if Recall@3 on the held-out set improves by ≥ 3 points over the base model.
 
 ---
@@ -515,11 +517,12 @@ After ~3 months of use, `events` holds real `(query → copied script → worked
 Time budget from your tracker: **8–10 h/week**. Estimates assume Antigravity writes the code and you review and test.
 
 ### Phase 0: Setup (≈ 2 h)
-- [ ] `git init`, `.gitignore` (Python, `.venv`, `evals/results/*.tmp`).
-- [ ] `uv init --package scripts-mcp`, `src/` layout, Python ≥ 3.11, add deps from §4 (not ollama/fastapi yet).
-- [ ] `AGENTS.md` for this repo: "Read PLAN.md. Work only on the current phase. Run `uv run pytest` and `uv run ruff check` before finishing. Do not change §2 decisions."
-- [ ] Spike: sqlite-vec loads on this machine; fastembed downloads `bge-small` and embeds one sentence. Record the result in this file.
+- [x] `git init`, `.gitignore` (Python, `.venv`, `evals/results/*.tmp`).
+- [x] `uv init --package scripts-mcp`, `src/` layout, Python ≥ 3.11, add deps from §4 (not ollama/fastapi yet).
+- [x] `AGENTS.md` for this repo: "Read PLAN.md. Work only on the current phase. Run `uv run pytest` and `uv run ruff check` before finishing. Do not change §2 decisions."
+- [x] Spike: sqlite-vec loads on this machine; fastembed downloads `bge-small` and embeds one sentence. Record the result in this file.
 - **Done when:** `uv run scripts-mcp --help` works; spike passes.
+- **Phase 0 spike result (2026-11-26):** Passed on Windows Python 3.12.11 (`.python-version` pinned to `3.12`), SQLite 3.49.1, `sqlite-vec v0.1.9` (`enable_load_extension(True)` + `sqlite_vec.load(conn)` works; verified `SELECT chunk_id, distance FROM chunks_vec WHERE embedding MATCH ? AND k = 1`). `fastembed==0.9.1`: `BAAI/bge-small-en-v1.5` (384 dims, 16.4 ms for 2 sentences after load), `TextCrossEncoder` (imported from `fastembed.rerank.cross_encoder`) supports both `Xenova/ms-marco-MiniLM-L-6-v2` (9.5 ms for 2 pairs; emits raw logits like `-11.20`, confirming sigmoid normalization is required) and `BAAI/bge-reranker-base`.
 
 ### Phase 1: Store + MCP server + capture (≈ 10–12 h)
 Learning: MCP, tool calling, Advanced Python (dataclasses/pydantic, packaging with uv, typed + tested), harness engineering.
@@ -537,7 +540,7 @@ Learning: MCP, tool calling, Advanced Python (dataclasses/pydantic, packaging wi
 ### Phase 2: Real search: chunking, embeddings, hybrid, reranking (≈ 10–12 h)
 Learning: chunking strategies + overlap, embeddings, retrieval, reranking, RAG; asyncio / `run_in_executor` for embedding off the event loop.
 - [ ] `chunking.py` (§11), with tests per language (py, ps1, js) and the fallback.
-- [ ] `embed.py` lazy models; `chunks_vec` table; `scripts-mcp reindex`.
+- [ ] `embed.py` lazy models; `chunks_vec` table; `scripts-mcp reindex`; `scripts-mcp rebuild-index` (from `meta.json` mirrors, §18).
 - [ ] `search.py`: BM25 + vector + RRF + rerank + boosts + `MIN_SCORE`.
 - [ ] Near-duplicate + semantic dedupe in `dedupe.py`.
 - [ ] Model work runs in a thread (`asyncio.to_thread` / executor) so MCP calls never block.
