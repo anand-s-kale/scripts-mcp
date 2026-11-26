@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import re
 import shutil
@@ -11,16 +10,30 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from scripts_mcp.config import Config
+from scripts_mcp.chunking import chunk_script
+from scripts_mcp.config import (
+    MINHASH_LSH_THRESHOLD,
+    MINHASH_NUM_PERM,
+    SEMANTIC_DUPE_THRESHOLD,
+    Config,
+)
 from scripts_mcp.db import (
+    connect,
     fetch_script_meta,
+    init_schema,
     insert_version,
     log_event,
+    recreate_vec_table,
     replace_chunks,
     upsert_script,
 )
+from scripts_mcp.dedupe import (
+    exact_hash,
+    find_near_duplicate,
+    find_semantic_duplicate,
+)
+from scripts_mcp.embed import EmbeddingService
 from scripts_mcp.models import (
-    ChunkRecord,
     DepSpec,
     Language,
     ParamSpec,
@@ -41,15 +54,9 @@ _JS_IMPORT_RE = re.compile(
 _PS_MODULE_RE = re.compile(r"""(?im)^\s*Import-Module\s+(?:-Name\s+)?([A-Za-z0-9_.-]+)""")
 
 
-def normalize_text(text: str) -> str:
-    """Normalize line endings and strip trailing whitespace per line for exact hashing."""
-    lines = [line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
-    return "\n".join(lines).strip() + "\n"
-
-
 def compute_sha256(text: str) -> str:
     """Compute SHA-256 hex digest of normalized script text."""
-    return hashlib.sha256(normalize_text(text).encode("utf-8")).hexdigest()
+    return exact_hash(text)
 
 
 def extract_dependencies(content: str, language: Language) -> list[DepSpec]:
@@ -90,31 +97,6 @@ def extract_dependencies(content: str, language: Language) -> list[DepSpec]:
                 names.append(mod)
 
     return [DepSpec(name=n) for n in names]
-
-
-def build_summary_chunk(meta: ScriptMeta) -> ChunkRecord:
-    """Build the canonical summary chunk for a script."""
-    params_str = ", ".join(p.name for p in meta.params) if meta.params else "none"
-    deps_str = ", ".join(f"{d.name}{d.version or ''}" for d in meta.deps) if meta.deps else "none"
-    tags_str = ", ".join(meta.tags) if meta.tags else "none"
-    text = (
-        f"{meta.title}\n"
-        f"{meta.description}\n"
-        f"Language: {meta.language}\n"
-        f"Usage: {meta.usage or 'none'}\n"
-        f"Params: {params_str}\n"
-        f"Deps: {deps_str}\n"
-        f"Tags: {tags_str}"
-    )
-    return ChunkRecord(
-        script_id=meta.id,
-        ver=meta.current_ver,
-        kind="summary",
-        name=meta.title,
-        start_line=1,
-        end_line=1,
-        text=text,
-    )
 
 
 def _find_exact_duplicate(conn: sqlite3.Connection, sha256: str) -> str | None:
@@ -165,8 +147,10 @@ def save_script(
     trust: str = "inbox",
     source: str | None = None,
     slug_override: str | None = None,
+    embedder: EmbeddingService | None = None,
+    embed_vectors: bool = True,
 ) -> SaveResponse:
-    """Ingest a script file into the library, scanning secrets and deduplicating."""
+    """Ingest a script file into the library, scanning secrets, chunking, and embedding."""
     src_path = Path(path).expanduser().resolve()
     if not src_path.is_file():
         return SaveResponse(status="rejected", reason=f"File not found: {src_path}")
@@ -212,6 +196,7 @@ def save_script(
     now = utc_now_iso()
     clean_desc = description.strip()[:300]
     ext = language_extension(lang)
+    svc = embedder or (EmbeddingService.for_config(config) if embed_vectors else None)
 
     if based_on:
         parent_meta = fetch_script_meta(conn, based_on)
@@ -249,8 +234,9 @@ def save_script(
 
         upsert_script(conn, parent_meta)
         insert_version(conn, ver_obj)
-        chunks = [build_summary_chunk(parent_meta)]
-        replace_chunks(conn, parent_meta.id, chunks)
+        chunks = chunk_script(parent_meta, content)
+        vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
+        replace_chunks(conn, parent_meta.id, chunks, vectors=vectors)
         write_meta_mirror(config, parent_meta)
         log_event(
             conn,
@@ -303,25 +289,41 @@ def save_script(
         updated_at=now,
         versions=[ver_obj],
     )
+
+    chunks = chunk_script(meta, content)
+    vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
+
+    near_match = find_near_duplicate(
+        conn,
+        content,
+        lang,
+        num_perm=MINHASH_NUM_PERM,
+        threshold=MINHASH_LSH_THRESHOLD,
+    )
+    if near_match is None and vectors:
+        near_match = find_semantic_duplicate(
+            conn, vectors[0], lang, threshold=SEMANTIC_DUPE_THRESHOLD
+        )
+    if near_match is not None:
+        meta.near_duplicate_of = near_match
+
     upsert_script(conn, meta)
     insert_version(conn, ver_obj)
-    chunks = [build_summary_chunk(meta)]
-    replace_chunks(conn, script_id, chunks)
+    replace_chunks(conn, script_id, chunks, vectors=vectors)
     write_meta_mirror(config, meta)
     log_event(
         conn,
         "save",
         agent=source or config.agent,
         script_id=script_id,
-        payload={"status": valid_trust},
+        payload={"status": valid_trust, "near_duplicate_of": near_match},
     )
     conn.commit()
 
-    return SaveResponse(
-        id=script_id,
-        status="inbox",
-        reason=f"Saved new script as {script_id} ({valid_trust}).",
-    )
+    reason = f"Saved new script as {script_id} ({valid_trust})."
+    if near_match:
+        reason += f" Near-duplicate candidate: {near_match}."
+    return SaveResponse(id=script_id, status="inbox", reason=reason)
 
 
 def _infer_title_and_desc(file_path: Path, content: str) -> tuple[str, str]:
@@ -351,6 +353,8 @@ def ingest_folder(
     *,
     trust: str = "inbox",
     source: str = "ingest-cli",
+    embedder: EmbeddingService | None = None,
+    embed_vectors: bool = True,
 ) -> list[SaveResponse]:
     """Bulk-ingest scripts from a folder, using manifest.json if present."""
     results: list[SaveResponse] = []
@@ -397,6 +401,79 @@ def ingest_folder(
             trust=trust,
             source=source,
             slug_override=slug_override,
+            embedder=embedder,
+            embed_vectors=embed_vectors,
         )
         results.append(res)
     return results
+
+
+def reindex_library(
+    conn: sqlite3.Connection,
+    config: Config,
+    *,
+    embedder: EmbeddingService | None = None,
+) -> int:
+    """Re-chunk and re-embed all current script versions with the configured model."""
+    svc = embedder or EmbeddingService.for_config(config)
+    recreate_vec_table(conn, config.embed_model, config.embed_dims)
+
+    rows = conn.execute(
+        """
+        SELECT s.id
+        FROM scripts s
+        ORDER BY s.id ASC
+        """
+    ).fetchall()
+    count = 0
+    for row in rows:
+        meta = fetch_script_meta(conn, str(row["id"]))
+        if meta is None:
+            continue
+        ver_obj = next((v for v in meta.versions if v.ver == meta.current_ver), None)
+        if ver_obj is None or not Path(ver_obj.path).is_file():
+            continue
+        content = Path(ver_obj.path).read_text(encoding="utf-8", errors="replace")
+        chunks = chunk_script(meta, content)
+        vectors = svc.embed_texts([c.text for c in chunks], batch_size=32)
+        replace_chunks(conn, meta.id, chunks, vectors=vectors)
+        count += 1
+    conn.commit()
+    return count
+
+
+def rebuild_index_from_disk(
+    config: Config,
+    *,
+    embedder: EmbeddingService | None = None,
+) -> int:
+    """Rebuild index.db from library/*/*/meta.json mirrors and version files on disk."""
+    config.ensure_dirs()
+    if config.db_path.exists():
+        config.db_path.unlink()
+    for suffix in ("-wal", "-shm"):
+        side = Path(f"{config.db_path}{suffix}")
+        if side.exists():
+            side.unlink()
+
+    conn = connect(config.db_path)
+    try:
+        init_schema(conn, embed_model=config.embed_model, embed_dims=config.embed_dims)
+        svc = embedder or EmbeddingService.for_config(config)
+        count = 0
+        for meta_file in sorted(config.library_dir.glob("*/*/meta.json")):
+            meta = ScriptMeta.model_validate_json(meta_file.read_text(encoding="utf-8"))
+            upsert_script(conn, meta)
+            for ver_obj in meta.versions:
+                insert_version(conn, ver_obj)
+            cur_ver = next((v for v in meta.versions if v.ver == meta.current_ver), None)
+            if cur_ver is not None and Path(cur_ver.path).is_file():
+                content = Path(cur_ver.path).read_text(encoding="utf-8", errors="replace")
+                chunks = chunk_script(meta, content)
+                vectors = svc.embed_texts([c.text for c in chunks], batch_size=32)
+                replace_chunks(conn, meta.id, chunks, vectors=vectors)
+            count += 1
+        conn.commit()
+        return count
+    finally:
+        conn.close()

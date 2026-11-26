@@ -51,7 +51,7 @@ def ingest(
     cfg.ensure_dirs()
     conn = connect(cfg.db_path)
     try:
-        init_schema(conn)
+        init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
         results = ingest_folder(conn, cfg, folder, trust=trust)
         for res in results:
             typer.echo(f"[{res.status}] {res.id or '-'} - {res.reason}")
@@ -66,6 +66,9 @@ def search(
     collection: Annotated[str | None, typer.Option(help="Filter by collection.")] = None,
     top_k: Annotated[int, typer.Option(help="Max hits to return.")] = 3,
     include_inbox: Annotated[bool, typer.Option(help="Include inbox scripts.")] = False,
+    mode: Annotated[str, typer.Option(help="bm25 | vector | hybrid | hybrid+rerank")] = (
+        "hybrid+rerank"
+    ),
 ) -> None:
     """Search the script library from the command line."""
     from scripts_mcp.config import Config
@@ -75,7 +78,7 @@ def search(
     cfg = Config()
     conn = connect(cfg.db_path)
     try:
-        init_schema(conn)
+        init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
         res = find_scripts(
             conn,
             cfg,
@@ -84,10 +87,40 @@ def search(
             collection=collection,
             top_k=top_k,
             include_inbox=include_inbox,
+            mode=mode,  # type: ignore[arg-type]
         )
         typer.echo(res.model_dump_json(indent=2))
     finally:
         conn.close()
+
+
+@app.command()
+def reindex() -> None:
+    """Re-chunk and re-embed all scripts using the configured embedding model."""
+    from scripts_mcp.config import Config
+    from scripts_mcp.db import connect, init_schema
+    from scripts_mcp.ingest import reindex_library
+
+    cfg = Config()
+    cfg.ensure_dirs()
+    conn = connect(cfg.db_path)
+    try:
+        init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
+        count = reindex_library(conn, cfg)
+        typer.echo(f"Reindexed {count} scripts with {cfg.embed_model} ({cfg.embed_dims}d).")
+    finally:
+        conn.close()
+
+
+@app.command("rebuild-index")
+def rebuild_index() -> None:
+    """Rebuild index.db from library/*/*/meta.json mirrors on disk."""
+    from scripts_mcp.config import Config
+    from scripts_mcp.ingest import rebuild_index_from_disk
+
+    cfg = Config()
+    count = rebuild_index_from_disk(cfg)
+    typer.echo(f"Rebuilt index.db from disk for {count} scripts.")
 
 
 @hook_app.command("pre-write")

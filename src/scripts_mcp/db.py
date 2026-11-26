@@ -1,12 +1,15 @@
-"""SQLite database connection, schema management, FTS5 sync, and query helpers."""
+"""SQLite database connection, schema, FTS5 + sqlite-vec sync, and query helpers."""
 
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
+import struct
 from pathlib import Path
 from typing import Any
+
+import sqlite_vec
 
 from scripts_mcp.models import (
     ChunkRecord,
@@ -17,10 +20,15 @@ from scripts_mcp.models import (
     utc_now_iso,
 )
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 _FTS_OPERATORS = frozenset({"AND", "OR", "NOT", "NEAR"})
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+class ModelMismatchError(RuntimeError):
+    """Raised when index.db was built with a different embedding model or dimension."""
+
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS scripts (
@@ -113,33 +121,75 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
-    """Open a SQLite connection with WAL mode and foreign keys enabled."""
+def serialize_f32(vec: list[float]) -> bytes:
+    """Serialize a float vector into little-endian float32 bytes for sqlite-vec."""
+    return struct.pack(f"{len(vec)}f", *vec)
+
+
+def deserialize_f32(blob: bytes) -> list[float]:
+    """Deserialize little-endian float32 bytes from sqlite-vec."""
+    count = len(blob) // 4
+    return list(struct.unpack(f"{count}f", blob))
+
+
+def connect(db_path: Path, *, load_vec: bool = True) -> sqlite3.Connection:
+    """Open a SQLite connection with WAL mode, foreign keys, and sqlite-vec."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
+    if load_vec:
+        conn.enable_load_extension(True)
+        sqlite_vec.load(conn)
+        conn.enable_load_extension(False)
     return conn
 
 
-def init_schema(conn: sqlite3.Connection) -> None:
-    """Create all Phase 1 tables, triggers, and metadata rows if missing."""
+def init_schema(
+    conn: sqlite3.Connection,
+    *,
+    embed_model: str | None = None,
+    embed_dims: int = 384,
+    check_model: bool = False,
+) -> None:
+    """Create tables, FTS5 triggers, chunks_vec virtual table, and check model meta."""
     conn.executescript(SCHEMA_SQL)
     conn.execute(
-        "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
-        (SCHEMA_VERSION,),
+        f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec "
+        f"USING vec0(chunk_id INTEGER PRIMARY KEY, embedding FLOAT[{embed_dims}])"
     )
+    set_meta(conn, "schema_version", SCHEMA_VERSION)
+
+    if embed_model is not None:
+        stored_model = get_meta(conn, "embed_model")
+        stored_dims = get_meta(conn, "dims")
+        if stored_model is None:
+            set_meta(conn, "embed_model", embed_model)
+            set_meta(conn, "dims", str(embed_dims))
+        elif check_model and (stored_model != embed_model or stored_dims != str(embed_dims)):
+            raise ModelMismatchError(
+                f"Index built with '{stored_model}' ({stored_dims}d), "
+                f"but config specifies '{embed_model}' ({embed_dims}d). "
+                "Run 'scripts-mcp reindex'."
+            )
+    conn.commit()
+
+
+def recreate_vec_table(conn: sqlite3.Connection, embed_model: str, embed_dims: int) -> None:
+    """Drop and recreate chunks_vec for a new embedding model/dimension."""
+    conn.execute("DROP TABLE IF EXISTS chunks_vec")
+    conn.execute(
+        f"CREATE VIRTUAL TABLE chunks_vec "
+        f"USING vec0(chunk_id INTEGER PRIMARY KEY, embedding FLOAT[{embed_dims}])"
+    )
+    set_meta(conn, "embed_model", embed_model)
+    set_meta(conn, "dims", str(embed_dims))
     conn.commit()
 
 
 def escape_fts_query(query: str) -> str:
-    """Sanitize a user query for safe FTS5 MATCH execution.
-
-    Extracts alphanumeric/underscore tokens, skips standalone FTS5 boolean
-    keywords, and quotes each token joined by OR. Returns empty string if
-    no searchable tokens exist.
-    """
+    """Sanitize a user query for safe FTS5 MATCH execution."""
     tokens = _TOKEN_RE.findall(query)
     safe: list[str] = []
     seen: set[str] = set()
@@ -249,12 +299,21 @@ def insert_version(conn: sqlite3.Connection, ver: ScriptVersion) -> None:
 
 
 def replace_chunks(
-    conn: sqlite3.Connection, script_id: str, chunks: list[ChunkRecord]
+    conn: sqlite3.Connection,
+    script_id: str,
+    chunks: list[ChunkRecord],
+    vectors: list[list[float]] | None = None,
 ) -> list[int]:
-    """Delete existing chunks for script_id and insert new ones, returning chunk_ids."""
+    """Delete existing chunks (+ vectors) for script_id and insert new ones."""
+    old_rows = conn.execute(
+        "SELECT chunk_id FROM chunks WHERE script_id = ?", (script_id,)
+    ).fetchall()
+    for row in old_rows:
+        conn.execute("DELETE FROM chunks_vec WHERE chunk_id = ?", (int(row["chunk_id"]),))
+
     conn.execute("DELETE FROM chunks WHERE script_id = ?", (script_id,))
     ids: list[int] = []
-    for ch in chunks:
+    for idx, ch in enumerate(chunks):
         cur = conn.execute(
             """
             INSERT INTO chunks (script_id, ver, kind, name, start_line, end_line, text)
@@ -263,7 +322,13 @@ def replace_chunks(
             (ch.script_id, ch.ver, ch.kind, ch.name, ch.start_line, ch.end_line, ch.text),
         )
         if cur.lastrowid is not None:
-            ids.append(int(cur.lastrowid))
+            cid = int(cur.lastrowid)
+            ids.append(cid)
+            if vectors is not None and idx < len(vectors):
+                conn.execute(
+                    "INSERT INTO chunks_vec(chunk_id, embedding) VALUES (?, ?)",
+                    (cid, serialize_f32(vectors[idx])),
+                )
     return ids
 
 

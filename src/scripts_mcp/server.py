@@ -1,7 +1,8 @@
-"""FastMCP / MCPServer stdio server exposing the 6 script library tools."""
+"""MCPServer stdio server exposing the 6 script library tools (async offloaded)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -31,23 +32,30 @@ def create_server(config: Config | None = None) -> MCPServer:
     cfg = config or Config()
     cfg.ensure_dirs()
 
+    # Check embedding model compatibility on startup
+    boot_conn = connect(cfg.db_path)
+    try:
+        init_schema(
+            boot_conn,
+            embed_model=cfg.embed_model,
+            embed_dims=cfg.embed_dims,
+            check_model=True,
+        )
+    finally:
+        boot_conn.close()
+
     mcp = MCPServer("scripts")
 
-    @mcp.tool()
-    def find_script(
+    def _find_sync(
         task: str,
-        language: str | None = None,
-        collection: str | None = None,
-        top_k: int = 3,
-        include_inbox: bool = False,
+        language: str | None,
+        collection: str | None,
+        top_k: int,
+        include_inbox: bool,
     ) -> str:
-        """Search the library of working scripts BEFORE writing any new script or automation.
-
-        If a hit fits, call copy_script and edit only what differs.
-        """
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn)
+            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             res = find_scripts(
                 conn,
                 cfg,
@@ -62,18 +70,25 @@ def create_server(config: Config | None = None) -> MCPServer:
             conn.close()
 
     @mcp.tool()
-    def get_script(
-        id: str,
-        include_code: bool = False,
-        version: int | None = None,
+    async def find_script(
+        task: str,
+        language: str | None = None,
+        collection: str | None = None,
+        top_k: int = 3,
+        include_inbox: bool = False,
     ) -> str:
-        """Fetch full metadata and file path for a script id.
+        """Search the library of working scripts BEFORE writing any new script or automation.
 
-        Set include_code=True only when you need to inspect its source.
+        If a hit fits, call copy_script and edit only what differs.
         """
+        return await asyncio.to_thread(
+            _find_sync, task, language, collection, top_k, include_inbox
+        )
+
+    def _get_sync(id: str, include_code: bool, version: int | None) -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn)
+            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             details = get_script_details(
                 conn, cfg, id, include_code=include_code, version=version
             )
@@ -84,16 +99,23 @@ def create_server(config: Config | None = None) -> MCPServer:
             conn.close()
 
     @mcp.tool()
-    def copy_script(
+    async def get_script(
         id: str,
-        dest_dir: str,
-        filename: str | None = None,
-        overwrite: bool = False,
+        include_code: bool = False,
+        version: int | None = None,
     ) -> str:
-        """Copy a library script into dest_dir so you can edit and run it without retyping."""
+        """Fetch full metadata and file path for a script id.
+
+        Set include_code=True only when you need to inspect its source.
+        """
+        return await asyncio.to_thread(_get_sync, id, include_code, version)
+
+    def _copy_sync(
+        id: str, dest_dir: str, filename: str | None, overwrite: bool
+    ) -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn)
+            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             res = copy_script_to_dir(
                 conn, cfg, id, dest_dir, filename=filename, overwrite=overwrite
             )
@@ -104,21 +126,29 @@ def create_server(config: Config | None = None) -> MCPServer:
             conn.close()
 
     @mcp.tool()
-    def save_script(
+    async def copy_script(
+        id: str,
+        dest_dir: str,
+        filename: str | None = None,
+        overwrite: bool = False,
+    ) -> str:
+        """Copy a library script into dest_dir so you can edit and run it without retyping."""
+        return await asyncio.to_thread(_copy_sync, id, dest_dir, filename, overwrite)
+
+    def _save_sync(
         path: str,
         title: str,
         description: str,
-        language: Language | None = None,
-        collection: str | None = None,
-        usage: str | None = None,
-        params: list[str] | None = None,
-        task: str | None = None,
-        based_on: str | None = None,
+        language: Language | None,
+        collection: str | None,
+        usage: str | None,
+        params: list[str] | None,
+        task: str | None,
+        based_on: str | None,
     ) -> str:
-        """Save a new working script (no secrets) into the library inbox for reuse."""
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn)
+            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             tags = [task] if task else None
             res = ingest_save_script(
                 conn,
@@ -138,16 +168,37 @@ def create_server(config: Config | None = None) -> MCPServer:
             conn.close()
 
     @mcp.tool()
-    def report(
-        id: str,
-        worked: bool,
-        notes: str | None = None,
-        changed_lines: int | None = None,
+    async def save_script(
+        path: str,
+        title: str,
+        description: str,
+        language: Language | None = None,
+        collection: str | None = None,
+        usage: str | None = None,
+        params: list[str] | None = None,
+        task: str | None = None,
+        based_on: str | None = None,
     ) -> str:
-        """Report whether a copied script worked; promotes inbox scripts to trusted."""
+        """Save a new working script (no secrets) into the library inbox for reuse."""
+        return await asyncio.to_thread(
+            _save_sync,
+            path,
+            title,
+            description,
+            language,
+            collection,
+            usage,
+            params,
+            task,
+            based_on,
+        )
+
+    def _report_sync(
+        id: str, worked: bool, notes: str | None, changed_lines: int | None
+    ) -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn)
+            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             res = report_script_outcome(
                 conn, cfg, id, worked=worked, notes=notes, changed_lines=changed_lines
             )
@@ -158,15 +209,28 @@ def create_server(config: Config | None = None) -> MCPServer:
             conn.close()
 
     @mcp.tool()
-    def list_collections() -> str:
-        """List available script collections and their active script counts."""
+    async def report(
+        id: str,
+        worked: bool,
+        notes: str | None = None,
+        changed_lines: int | None = None,
+    ) -> str:
+        """Report whether a copied script worked; promotes inbox scripts to trusted."""
+        return await asyncio.to_thread(_report_sync, id, worked, notes, changed_lines)
+
+    def _list_collections_sync() -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn)
+            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             cols = store_list_collections(conn)
             return _compact_json([c.model_dump() for c in cols])
         finally:
             conn.close()
+
+    @mcp.tool()
+    async def list_collections() -> str:
+        """List available script collections and their active script counts."""
+        return await asyncio.to_thread(_list_collections_sync)
 
     return mcp
 
