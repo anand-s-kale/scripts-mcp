@@ -15,6 +15,7 @@ MINHASH_NUM_PERM = 128
 MINHASH_LSH_THRESHOLD = 0.8
 SEMANTIC_DUPE_THRESHOLD = 0.92
 RRF_K = 60
+RERANK_CANDIDATES = 6
 RERANK_SIGMOID_SHIFT = 0.0
 RERANK_SIGMOID_TEMP = 1.0
 SUCCESS_BOOST = 0.05
@@ -68,7 +69,7 @@ class Config:
         )
     )
     min_score: float = field(
-        default_factory=lambda: float(os.environ.get("SCRIPTS_MCP_MIN_SCORE", "0.35"))
+        default_factory=lambda: float(os.environ.get("SCRIPTS_MCP_MIN_SCORE", "0.08"))
     )
     max_code_lines: int = field(
         default_factory=lambda: int(os.environ.get("SCRIPTS_MCP_MAX_CODE_LINES", "400"))

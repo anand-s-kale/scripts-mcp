@@ -9,6 +9,7 @@ from typing import Literal
 
 from scripts_mcp.config import (
     RECENCY_BOOST,
+    RERANK_CANDIDATES,
     RERANK_SIGMOID_SHIFT,
     RERANK_SIGMOID_TEMP,
     RRF_K,
@@ -164,7 +165,7 @@ def find_scripts(
 
     candidate_ids = sorted(
         script_best_rrf.keys(), key=lambda s: script_best_rrf[s], reverse=True
-    )[:15]
+    )[:RERANK_CANDIDATES]
 
     if not candidate_ids:
         if log:

@@ -15,7 +15,9 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 hook_app = typer.Typer(name="hook", help="Claude Code hook handlers.", no_args_is_help=True)
+eval_app = typer.Typer(name="eval", help="Retrieval and token evaluations.", no_args_is_help=True)
 app.add_typer(hook_app, name="hook")
+app.add_typer(eval_app, name="eval")
 
 
 @app.callback()
@@ -121,6 +123,42 @@ def rebuild_index() -> None:
     cfg = Config()
     count = rebuild_index_from_disk(cfg)
     typer.echo(f"Rebuilt index.db from disk for {count} scripts.")
+
+
+@eval_app.command("retrieval")
+def eval_retrieval(
+    configs: Annotated[str, typer.Option(help="all or comma-separated config names.")] = "all",
+    jsonl: Annotated[Path, typer.Option(help="Path to retrieval.jsonl.")] = Path(
+        "evals/retrieval.jsonl"
+    ),
+    fixtures: Annotated[Path, typer.Option(help="Path to fixture scripts.")] = Path(
+        "tests/fixtures/scripts"
+    ),
+    output: Annotated[Path | None, typer.Option(help="Output Markdown path.")] = None,
+) -> None:
+    """Run retrieval evaluation across search configurations."""
+    from scripts_mcp.evals.retrieval import format_eval_markdown, run_retrieval_eval
+
+    results, report_path = run_retrieval_eval(
+        jsonl_path=jsonl,
+        fixtures_dir=fixtures,
+        configs=configs,
+        out_path=output,
+    )
+    from scripts_mcp.config import Config
+
+    typer.echo(format_eval_markdown(results, Config().min_score))
+    typer.echo(f"Saved report to {report_path}")
+
+
+@eval_app.command("tokens")
+def eval_tokens(
+    transcripts: Annotated[Path, typer.Option(help="Directory of Claude Code JSONL transcripts.")],
+) -> None:
+    """Summarize token usage from Claude Code session transcripts."""
+    from scripts_mcp.evals.tokens import summarize_transcripts
+
+    typer.echo(summarize_transcripts(transcripts))
 
 
 @hook_app.command("pre-write")

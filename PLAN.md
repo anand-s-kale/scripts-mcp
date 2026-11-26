@@ -352,15 +352,15 @@ For every script version create:
 
 Embedding:
 - Lazy-load models on the first search (keeps server start under 1 s). Cache model files in `%USERPROFILE%\.scripts-mcp\models\` (`cache_dir` argument).
-- bge models: prefix queries with `"Represent this sentence for searching relevant passages: "` only if the eval shows it helps. Test both ways.
+- bge models: prefix queries with `"Represent this sentence for searching relevant passages: "` only if the eval shows it helps. Test both ways. *(Phase 3 eval: identical Recall@3 = 0.964 with or without prefix, so `query_prefix = ""`.)*
 - Batch embed during ingest (batch 32).
 
 Search (`search.py`):
 1. BM25 top 30 from `chunks_fts` (escape FTS5 special characters in the query!).
 2. Vector top 30 from `chunks_vec` (`WHERE embedding MATCH ? AND k = 30`).
 3. **RRF** per chunk: `score = Σ 1/(60 + rank)`; then roll up to scripts (max over chunks).
-4. Take top 15 scripts. Rerank `(query, summary_chunk_text)` with the cross-encoder.
-5. Apply filters (language, collection, trust) and boosts; cut by `MIN_SCORE`; return `top_k`.
+4. Take top 6 scripts (`RERANK_CANDIDATES = 6`, tuned in Phase 3 for `< 400 ms` CPU p95). Rerank `(query, summary_chunk_text)` with the cross-encoder.
+5. Apply filters (language, collection, trust) and boosts; cut by `MIN_SCORE = 0.08` (tuned in Phase 3 on sigmoid-normalized `ms-marco-MiniLM-L-6-v2` logits); return `top_k`.
 6. Target latency: **p95 < 400 ms** on 1,000 scripts after models are warm.
 
 ---
@@ -549,11 +549,11 @@ Learning: chunking strategies + overlap, embeddings, retrieval, reranking, RAG; 
 
 ### Phase 3: Evals (≈ 6–8 h)
 Learning: evals, measuring hallucination/grounding, experiment design.
-- [ ] `evals/retrieval.jsonl` (≥ 60 lines incl. 10 no-match).
-- [ ] `scripts-mcp eval retrieval --configs all` → markdown table.
-- [ ] `scripts-mcp eval tokens --transcripts <dir>` → token table (§14.2).
-- [ ] Tune `MIN_SCORE`, dedupe thresholds, embedding model choice. Write the final values into this file.
-- **Done when:** v1 targets in §14 are met, or the gap is written down with the next fix.
+- [x] `evals/retrieval.jsonl` (≥ 60 lines incl. 10 no-match). *(68 queries: 56 matched + 12 no-match)*
+- [x] `scripts-mcp eval retrieval --configs all` → markdown table.
+- [x] `scripts-mcp eval tokens --transcripts <dir>` → token table (§14.2).
+- [x] Tune `MIN_SCORE`, dedupe thresholds, embedding model choice. Write the final values into this file. *(`MIN_SCORE = 0.08`, `RERANK_CANDIDATES = 6`, `query_prefix = ""` → `hybrid+rerank`: Recall@1=0.964, Recall@3=0.964, MRR=0.964, No-Match Acc=1.000, p95=378.3 ms in `evals/results/2026-11-26-retrieval.md`)*
+- **Done when:** v1 targets in §14 are met, or the gap is written down with the next fix. *(All §14.1 v1 targets met; live Claude Code token eval `tokens.py` parser tested, live session comparison left to owner.)*
 
 ### Phase 4: Curator (≈ 10–12 h)
 Learning: SLMs, quantisation, structured output / JSON mode, agents, DSA (MinHash/LSH, union-find clustering).
