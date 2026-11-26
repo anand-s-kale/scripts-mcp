@@ -1,0 +1,102 @@
+"""Tests for Phase 5 FastAPI desktop app backend (auth + all 6 screens)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.backend import create_app
+from scripts_mcp.config import Config
+from scripts_mcp.db import connect, init_schema
+from scripts_mcp.ingest import save_script
+
+
+def test_desktop_app_auth_and_all_six_screens(tmp_path: Path) -> None:
+    cfg = Config(data_dir=tmp_path / ".scripts-mcp")
+    cfg.ensure_dirs()
+    conn = connect(cfg.db_path)
+    init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
+
+    s_path = tmp_path / "demo.py"
+    s_path.write_text("print('v1')\n", encoding="utf-8")
+    save_script(
+        conn, cfg, path=s_path, title="Demo Script", description="Demo desc",
+        collection="misc", trust="trusted",
+    )
+    s_v2 = tmp_path / "demo2.py"
+    s_v2.write_text("print('v2')\n", encoding="utf-8")
+    save_script(
+        conn, cfg, path=s_v2, title="Demo Script", description="Demo desc",
+        based_on="misc/demo-script",
+    )
+    conn.close()
+
+    # Seed an inbox item and a proposal
+    inbox_item = cfg.inbox_dir / "abc123def456"
+    inbox_item.mkdir(parents=True)
+    (inbox_item / "script.py").write_text("print('from inbox')\n", encoding="utf-8")
+
+    prop_dir = cfg.proposals_dir / "new-col-devops"
+    prop_dir.mkdir(parents=True)
+    (prop_dir / "proposal.json").write_text(
+        json.dumps(
+            {"id": "new-col-devops", "kind": "new_collection", "collection_name": "devops"}
+        ),
+        encoding="utf-8",
+    )
+
+    token = "secret-test-token"
+    client = TestClient(create_app(cfg, token=token))
+    headers = {"X-Scripts-Token": token}
+
+    # 1. Auth enforcement
+    assert client.get("/api/collections").status_code == 401
+    assert client.get("/api/collections", headers={"X-Scripts-Token": "wrong"}).status_code == 401
+    assert client.get("/").status_code == 200
+
+    # 2. Library + Search
+    cols = client.get("/api/collections", headers=headers).json()
+    assert cols == [{"collection": "misc", "count": 1}]
+    scripts = client.get("/api/scripts", headers=headers).json()
+    assert len(scripts) == 1
+
+    # 3. Detail + Diff + Status update
+    detail = client.get(
+        "/api/scripts/misc/demo-script?diff_from=1&diff_to=2", headers=headers
+    ).json()
+    assert "v2" in detail["code"]
+    assert "-print('v1')" in detail["diff"]
+    assert "+print('v2')" in detail["diff"]
+
+    st_res = client.post(
+        "/api/scripts/misc/demo-script/status", json={"trust": "deprecated"}, headers=headers
+    )
+    assert st_res.status_code == 200 and st_res.json()["trust"] == "deprecated"
+
+    # 4. Inbox approve
+    inbox = client.get("/api/inbox", headers=headers).json()
+    assert len(inbox) == 1
+    app_res = client.post(
+        "/api/inbox/abc123def456/approve",
+        json={"title": "Inbox Approved", "description": "Approved", "collection": "misc"},
+        headers=headers,
+    )
+    assert app_res.status_code == 200
+
+    # 5. Proposals accept
+    props = client.get("/api/proposals", headers=headers).json()
+    assert len(props) == 1
+    acc = client.post("/api/proposals/new-col-devops/accept", headers=headers)
+    assert acc.status_code == 200
+
+    # 6. Stats & Settings/Taxonomy
+    stats = client.get("/api/stats", headers=headers).json()
+    assert stats["total_scripts"] == 2
+    tax = client.get("/api/taxonomy", headers=headers).json()
+    assert "devops" in tax["collections"]
+    put_tax = client.put(
+        "/api/taxonomy", json={"collections": [*tax["collections"], "custom"]}, headers=headers
+    )
+    assert "custom" in put_tax.json()["collections"]

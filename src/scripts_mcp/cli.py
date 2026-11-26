@@ -198,6 +198,19 @@ def uninstall_schedule_cmd(
     typer.echo(" ".join(cmd))
 
 
+@app.command()
+def ui(
+    browser: Annotated[bool, typer.Option(help="Open in default browser instead of pywebview.")] = (
+        False
+    ),
+    no_open: Annotated[bool, typer.Option(help="Run backend without opening a window.")] = False,
+) -> None:
+    """Launch the local ScriptsMCP desktop app."""
+    from app.main import launch_ui
+
+    launch_ui(browser=browser, no_open=no_open)
+
+
 @hook_app.command("pre-write")
 def hook_pre_write() -> None:
     """PreToolUse Write hook."""

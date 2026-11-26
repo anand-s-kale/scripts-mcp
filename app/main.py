@@ -1,0 +1,59 @@
+"""Localhost launcher for the ScriptsMCP Windows desktop app (pywebview + uvicorn)."""
+
+from __future__ import annotations
+
+import secrets
+import socket
+import threading
+import time
+import webbrowser
+
+import uvicorn
+
+from app.backend import create_app
+from scripts_mcp.config import Config
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def launch_ui(*, browser: bool = False, no_open: bool = False) -> None:
+    """Start FastAPI on 127.0.0.1:<random_port> and open pywebview or browser."""
+    cfg = Config()
+    token = secrets.token_urlsafe(32)
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}/"
+    fastapi_app = create_app(cfg, token=token)
+
+    server = uvicorn.Server(
+        uvicorn.Config(fastapi_app, host="127.0.0.1", port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    time.sleep(0.4)
+
+    if no_open:
+        try:
+            while thread.is_alive():
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            server.should_exit = True
+        return
+
+    if browser:
+        webbrowser.open(url)
+        try:
+            while thread.is_alive():
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            server.should_exit = True
+        return
+
+    import webview
+
+    webview.create_window("ScriptsMCP Library", url, width=1280, height=820)
+    webview.start()
+    server.should_exit = True

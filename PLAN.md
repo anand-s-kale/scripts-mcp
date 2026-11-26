@@ -566,7 +566,7 @@ Learning: SLMs, quantisation, structured output / JSON mode, agents, DSA (MinHas
 
 ### Phase 5: Windows app (≈ 15–20 h)
 Learning: FastAPI services, async, UI design system.
-- [ ] Screens §15, in order: Library → Detail → Inbox → Proposals → Stats → Settings.
+- [x] Screens §15, in order: Library → Detail → Inbox → Proposals → Stats → Settings. *(Implemented in `app/backend.py`, `app/main.py`, `app/static/`, and `scripts-mcp ui`; tested via FastAPI `TestClient`.)*
 - **Done when:** you can run a full day without touching the database or the folders by hand.
 
 ### Phase 6: Fine-tuning (optional, ≈ 8–10 h)
