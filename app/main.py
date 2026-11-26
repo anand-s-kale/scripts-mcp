@@ -20,20 +20,21 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def launch_ui(*, browser: bool = False, no_open: bool = False) -> None:
-    """Start FastAPI on 127.0.0.1:<random_port> and open pywebview or browser."""
+def launch_ui(*, browser: bool = False, no_open: bool = False, port: int = 0) -> None:
+    """Start FastAPI on 127.0.0.1:<port> and open pywebview or browser."""
     cfg = Config()
     token = secrets.token_urlsafe(32)
-    port = _free_port()
-    url = f"http://127.0.0.1:{port}/"
+    chosen_port = port or _free_port()
+    url = f"http://127.0.0.1:{chosen_port}/"
     fastapi_app = create_app(cfg, token=token)
 
     server = uvicorn.Server(
-        uvicorn.Config(fastapi_app, host="127.0.0.1", port=port, log_level="warning")
+        uvicorn.Config(fastapi_app, host="127.0.0.1", port=chosen_port, log_level="warning")
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     time.sleep(0.4)
+    print(f"ScriptsMCP UI running at {url}", flush=True)
 
     if no_open:
         try:

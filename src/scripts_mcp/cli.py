@@ -204,11 +204,12 @@ def ui(
         False
     ),
     no_open: Annotated[bool, typer.Option(help="Run backend without opening a window.")] = False,
+    port: Annotated[int, typer.Option(help="Local port (0 = random free port).")] = 0,
 ) -> None:
     """Launch the local ScriptsMCP desktop app."""
     from app.main import launch_ui
 
-    launch_ui(browser=browser, no_open=no_open)
+    launch_ui(browser=browser, no_open=no_open, port=port)
 
 
 @hook_app.command("pre-write")
