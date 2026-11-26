@@ -1,0 +1,290 @@
+{
+  "excel_make_report.py": {
+    "slug": "make-report",
+    "collection": "excel",
+    "title": "Make an Excel report with header row",
+    "description": "Writes rows from JSON or CSV to .xlsx with bold header, auto column width, and frozen top pane.",
+    "usage": "python script.py --data in.json --out out.xlsx --sheet Report",
+    "params": ["--data", "--out", "--sheet"],
+    "tags": ["excel", "xlsx", "openpyxl", "report", "spreadsheet"]
+  },
+  "word_fill_template.py": {
+    "slug": "fill-template",
+    "collection": "word",
+    "title": "Fill placeholders in a Word template",
+    "description": "Replaces {{key}} placeholders in a .docx document paragraphs and tables from JSON.",
+    "usage": "python script.py --template tpl.docx --data vals.json --out out.docx",
+    "params": ["--template", "--data", "--out"],
+    "tags": ["word", "docx", "python-docx", "template", "mail-merge"]
+  },
+  "pdf_merge.py": {
+    "slug": "merge-pdfs",
+    "collection": "pdf",
+    "title": "Merge multiple PDF files",
+    "description": "Combines multiple PDF documents into a single output PDF using pypdf.",
+    "usage": "python script.py --inputs a.pdf b.pdf --out merged.pdf",
+    "params": ["--inputs", "--out"],
+    "tags": ["pdf", "merge", "pypdf", "combine"]
+  },
+  "csv_clean.py": {
+    "slug": "clean-csv",
+    "collection": "csv-data",
+    "title": "Clean and deduplicate CSV rows",
+    "description": "Trims whitespace, drops blank rows, and deduplicates CSV records by a key column.",
+    "usage": "python script.py --in raw.csv --out clean.csv --dedupe-col id",
+    "params": ["--in", "--out", "--dedupe-col"],
+    "tags": ["csv", "clean", "dedupe", "data"]
+  },
+  "rename_jpg_exif.py": {
+    "slug": "rename-jpg-exif",
+    "collection": "files-folders",
+    "title": "Rename JPG photos by EXIF date taken",
+    "description": "Reads EXIF DateTimeOriginal from JPG/JPEG images and renames files to YYYYMMDD_HHMMSS.jpg.",
+    "usage": "python script.py ./photos --dry-run",
+    "params": ["folder", "--dry-run"],
+    "tags": ["exif", "photos", "jpg", "rename", "pillow"]
+  },
+  "http_retry_client.py": {
+    "slug": "http-retry-client",
+    "collection": "http-api",
+    "title": "HTTP GET JSON with exponential backoff retries",
+    "description": "Calls an HTTP endpoint with configurable retries and exponential backoff on 5xx or network errors.",
+    "usage": "python script.py https://api.example.com/data --retries 3",
+    "params": ["url", "--retries"],
+    "tags": ["http", "retry", "backoff", "httpx", "api"]
+  },
+  "adb_screenshot_pull.py": {
+    "slug": "adb-screenshot-pull",
+    "collection": "android-adb",
+    "title": "Capture and pull Android screenshot via adb",
+    "description": "Captures a screenshot on a connected Android phone with adb screencap and pulls it locally.",
+    "usage": "python script.py --out-dir ./screens",
+    "params": ["--out-dir", "--serial"],
+    "tags": ["android", "adb", "screenshot", "mobile"]
+  },
+  "git_branch_cleanup.py": {
+    "slug": "git-branch-cleanup",
+    "collection": "git",
+    "title": "Delete merged local git branches",
+    "description": "Lists and deletes local git branches already merged into main or dev, with dry-run support.",
+    "usage": "python script.py --base main --dry-run",
+    "params": ["--base", "--dry-run"],
+    "tags": ["git", "branches", "cleanup", "merged"]
+  },
+  "image_batch_resize.py": {
+    "slug": "image-batch-resize",
+    "collection": "images",
+    "title": "Batch resize images in a folder",
+    "description": "Resizes PNG, JPG, and WebP images to fit within max width and height preserving aspect ratio.",
+    "usage": "python script.py ./raw --out-dir ./resized --width 1280 --height 1280",
+    "params": ["src_dir", "--out-dir", "--width", "--height"],
+    "tags": ["images", "resize", "thumbnail", "pillow"]
+  },
+  "json_csv_convert.py": {
+    "slug": "json-csv-convert",
+    "collection": "csv-data",
+    "title": "Convert between JSON array and CSV",
+    "description": "Converts a JSON list of objects to CSV or a CSV file to pretty-printed JSON.",
+    "usage": "python script.py --in data.json --out data.csv",
+    "params": ["--in", "--out"],
+    "tags": ["json", "csv", "convert", "etl"]
+  },
+  "sqlite_backup.py": {
+    "slug": "sqlite-backup",
+    "collection": "database",
+    "title": "Online SQLite backup with rotation",
+    "description": "Safely backs up a live SQLite database using the online backup API and keeps the latest N copies.",
+    "usage": "python script.py --db app.db --out-dir ./backups --keep 14",
+    "params": ["--db", "--out-dir", "--keep"],
+    "tags": ["sqlite", "backup", "database", "rotation"]
+  },
+  "log_error_summary.py": {
+    "slug": "log-error-summary",
+    "collection": "text-processing",
+    "title": "Summarize top errors in log files",
+    "description": "Extracts ERROR/CRITICAL/Exception lines from log files, normalizes numbers, and ranks frequencies.",
+    "usage": "python script.py app.log --top 20",
+    "params": ["logs", "--top"],
+    "tags": ["logs", "errors", "summary", "text"]
+  },
+  "markdown_toc.py": {
+    "slug": "markdown-toc",
+    "collection": "text-processing",
+    "title": "Generate Markdown table of contents",
+    "description": "Scans Markdown headings outside fenced code blocks and prints a nested GitHub anchor TOC.",
+    "usage": "python script.py README.md --depth 3",
+    "params": ["file", "--depth"],
+    "tags": ["markdown", "toc", "headings", "docs"]
+  },
+  "zip_folder_archive.py": {
+    "slug": "zip-folder-archive",
+    "collection": "files-folders",
+    "title": "Zip a folder excluding caches",
+    "description": "Compresses a directory into a timestamped ZIP archive while skipping .git, .venv, and node_modules.",
+    "usage": "python script.py ./project --out project.zip",
+    "params": ["src_dir", "--out"],
+    "tags": ["zip", "archive", "compress", "files"]
+  },
+  "find_duplicate_files.py": {
+    "slug": "find-duplicate-files",
+    "collection": "files-folders",
+    "title": "Find duplicate files by SHA-256",
+    "description": "Groups files by byte size and compares SHA-256 hashes to detect exact duplicates in a tree.",
+    "usage": "python script.py ./downloads",
+    "params": ["root"],
+    "tags": ["duplicates", "sha256", "files", "cleanup"]
+  },
+  "yaml_json_validate.py": {
+    "slug": "yaml-json-validate",
+    "collection": "testing",
+    "title": "Validate YAML or JSON config schema",
+    "description": "Parses YAML or JSON files and verifies that required top-level keys are present.",
+    "usage": "python script.py config.yaml --require host port",
+    "params": ["file", "--require"],
+    "tags": ["yaml", "json", "validate", "config"]
+  },
+  "rss_xml_parse.py": {
+    "slug": "rss-xml-parse",
+    "collection": "web-scraping",
+    "title": "Parse RSS XML feed items",
+    "description": "Parses an RSS/XML feed file and outputs article titles, publication dates, and URLs.",
+    "usage": "python script.py feed.xml",
+    "params": ["feed"],
+    "tags": ["rss", "xml", "feed", "parse"]
+  },
+  "async_url_checker.py": {
+    "slug": "async-url-checker",
+    "collection": "http-api",
+    "title": "Async concurrent URL status checker",
+    "description": "Checks a list of URLs concurrently with httpx AsyncClient and reports status codes and latency.",
+    "usage": "python script.py urls.txt --concurrency 10",
+    "params": ["urls_file", "--concurrency"],
+    "tags": ["async", "httpx", "urls", "healthcheck"]
+  },
+  "regex_extract.py": {
+    "slug": "regex-extract",
+    "collection": "text-processing",
+    "title": "Extract emails, URLs, or regex matches",
+    "description": "Extracts unique emails, URLs, IPv4 addresses, or custom regex matches from a text file.",
+    "usage": "python script.py notes.txt --pattern email",
+    "params": ["file", "--pattern"],
+    "tags": ["regex", "extract", "email", "url"]
+  },
+  "smtp_notify_env.py": {
+    "slug": "smtp-notify-env",
+    "collection": "http-api",
+    "title": "Send SMTP email using env credentials",
+    "description": "Sends a plain-text notification email via STARTTLS SMTP reading credentials from env vars.",
+    "usage": "python script.py --to ops@example.com --subject Done --body OK",
+    "params": ["--to", "--subject", "--body"],
+    "tags": ["smtp", "email", "notification", "env"]
+  },
+  "csv_group_aggregate.py": {
+    "slug": "csv-group-aggregate",
+    "collection": "csv-data",
+    "title": "Group and sum a CSV column",
+    "description": "Aggregates a numeric CSV column grouped by a category column and prints descending totals.",
+    "usage": "python script.py sales.csv --group-by region --sum-col revenue",
+    "params": ["csv_file", "--group-by", "--sum-col"],
+    "tags": ["csv", "aggregate", "sum", "group-by"]
+  },
+  "dir_checksums.py": {
+    "slug": "dir-checksums",
+    "collection": "files-folders",
+    "title": "Generate SHA-256 checksums manifest",
+    "description": "Walks a directory tree and writes a SHA256SUMS.txt manifest for all files.",
+    "usage": "python script.py ./dist --out SHA256SUMS.txt",
+    "params": ["root", "--out"],
+    "tags": ["sha256", "checksum", "integrity", "manifest"]
+  },
+  "ps_disk_report.ps1": {
+    "slug": "ps-disk-report",
+    "collection": "powershell-admin",
+    "title": "PowerShell Windows disk usage report",
+    "description": "Queries local fixed drives via Win32_LogicalDisk and exports size, free GB, and usage % to CSV.",
+    "usage": "pwsh script.ps1 -OutCsv disk-report.csv",
+    "params": ["-OutCsv"],
+    "tags": ["powershell", "disk", "storage", "windows"]
+  },
+  "ps_service_health.ps1": {
+    "slug": "ps-service-health",
+    "collection": "powershell-admin",
+    "title": "PowerShell Windows service health check",
+    "description": "Checks status of specified Windows services and optionally restarts any stopped service.",
+    "usage": "pwsh script.ps1 -ServiceNames Spooler,W32Time -RestartStopped",
+    "params": ["-ServiceNames", "-RestartStopped"],
+    "tags": ["powershell", "services", "windows", "monitoring"]
+  },
+  "ps_find_large_files.ps1": {
+    "slug": "ps-find-large-files",
+    "collection": "powershell-admin",
+    "title": "PowerShell find largest files in folder",
+    "description": "Recursively finds files larger than a threshold in MB and prints the top N sorted by size.",
+    "usage": "pwsh script.ps1 -Root C:\\Data -MinSizeMB 50 -Top 20",
+    "params": ["-Root", "-MinSizeMB", "-Top"],
+    "tags": ["powershell", "large-files", "disk-cleanup", "windows"]
+  },
+  "ps_robocopy_backup.ps1": {
+    "slug": "ps-robocopy-backup",
+    "collection": "windows-system",
+    "title": "PowerShell Robocopy folder mirror backup",
+    "description": "Mirrors a source directory to a backup destination using robocopy with retries and log file.",
+    "usage": "pwsh script.ps1 -Source C:\\Src -Destination D:\\Backup",
+    "params": ["-Source", "-Destination", "-LogFile"],
+    "tags": ["powershell", "robocopy", "backup", "mirror"]
+  },
+  "ps_port_listeners.ps1": {
+    "slug": "ps-port-listeners",
+    "collection": "windows-system",
+    "title": "PowerShell list listening TCP ports",
+    "description": "Lists processes listening on local TCP ports with PID and process name.",
+    "usage": "pwsh script.ps1 -Port 8080",
+    "params": ["-Port"],
+    "tags": ["powershell", "ports", "tcp", "network"]
+  },
+  "js_paginated_fetch.mjs": {
+    "slug": "js-paginated-fetch",
+    "collection": "http-api",
+    "title": "JavaScript paginated REST API fetcher",
+    "description": "Fetches paginated JSON endpoints in Node.js until pages are exhausted and saves output.json.",
+    "usage": "node script.mjs https://api.example.com/items",
+    "params": ["baseUrl", "maxPages"],
+    "tags": ["javascript", "fetch", "pagination", "api"]
+  },
+  "js_dir_tree_stats.mjs": {
+    "slug": "js-dir-tree-stats",
+    "collection": "files-folders",
+    "title": "JavaScript directory extension stats",
+    "description": "Walks a directory tree in Node.js and summarizes file count and total bytes per extension.",
+    "usage": "node script.mjs ./src",
+    "params": ["rootDir"],
+    "tags": ["javascript", "filesystem", "stats", "extensions"]
+  },
+  "ts_csv_to_markdown.ts": {
+    "slug": "ts-csv-to-markdown",
+    "collection": "text-processing",
+    "title": "TypeScript CSV to Markdown table",
+    "description": "Converts a CSV file into a GitHub-flavored Markdown table.",
+    "usage": "npx tsx script.ts data.csv",
+    "params": ["inputPath"],
+    "tags": ["typescript", "csv", "markdown", "table"]
+  },
+  "bash_git_status_all.sh": {
+    "slug": "bash-git-status-all",
+    "collection": "git",
+    "title": "Bash git status across all repos",
+    "description": "Prints current branch and dirty file count for every git repository under a parent directory.",
+    "usage": "bash script.sh ~/projects",
+    "params": ["ROOT"],
+    "tags": ["bash", "git", "status", "multi-repo"]
+  },
+  "batch_log_rotate.bat": {
+    "slug": "batch-log-rotate",
+    "collection": "windows-system",
+    "title": "Batch rotate old log files",
+    "description": "Deletes older .log files in a directory while keeping the newest N files.",
+    "usage": "script.bat C:\\Logs 10",
+    "params": ["LOG_DIR", "KEEP"],
+    "tags": ["batch", "logs", "rotate", "windows"]
+  }
+}

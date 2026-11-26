@@ -1,0 +1,10 @@
+[mcp_servers.scripts]
+command = "uv"
+args = [
+  "run",
+  "--directory",
+  "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP",
+  "scripts-mcp",
+  "serve",
+]
+env = { SCRIPTS_MCP_AGENT = "codex" }
