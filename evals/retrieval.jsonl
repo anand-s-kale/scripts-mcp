@@ -1,0 +1,69 @@
+{"query": "excel with bold headers from a list of dicts", "expected": "excel/make-report", "language": null}
+{"query": "export tabular records into a formatted Microsoft spreadsheet workbook", "expected": "excel/make-report", "language": null}
+{"query": "write json data to xlsx with auto column width and freeze pane", "expected": "excel/make-report", "language": "python"}
+{"query": "fill placeholders in a word docx template from json", "expected": "word/fill-template", "language": null}
+{"query": "mail merge docx document replacing curly brace tokens", "expected": "word/fill-template", "language": "python"}
+{"query": "combine multiple pdf files into a single document", "expected": "pdf/merge-pdfs", "language": null}
+{"query": "join several pdfs together using python", "expected": "pdf/merge-pdfs", "language": "python"}
+{"query": "trim whitespace and remove duplicate rows in a csv", "expected": "csv-data/clean-csv", "language": null}
+{"query": "clean blank lines and deduplicate csv by id column", "expected": "csv-data/clean-csv", "language": "python"}
+{"query": "rename all jpgs by date taken", "expected": "files-folders/rename-jpg-exif", "language": null}
+{"query": "organize camera photos using exif timestamp metadata", "expected": "files-folders/rename-jpg-exif", "language": "python"}
+{"query": "retry an http call 3 times with exponential backoff", "expected": "http-api/http-retry-client", "language": null}
+{"query": "resilient python api get request that retries on 500 errors", "expected": "http-api/http-retry-client", "language": "python"}
+{"query": "take a screenshot from my android phone using adb", "expected": "android-adb/adb-screenshot-pull", "language": null}
+{"query": "capture mobile screen via usb debugging and save png locally", "expected": "android-adb/adb-screenshot-pull", "language": null}
+{"query": "delete local git branches already merged into main", "expected": "git/git-branch-cleanup", "language": null}
+{"query": "clean up stale merged git branches with dry run", "expected": "git/git-branch-cleanup", "language": "python"}
+{"query": "batch resize images in a folder keeping aspect ratio", "expected": "images/image-batch-resize", "language": null}
+{"query": "shrink photos to thumbnails under 1280px", "expected": "images/image-batch-resize", "language": "python"}
+{"query": "convert json array to csv or csv back to json", "expected": "csv-data/json-csv-convert", "language": null}
+{"query": "transform tabular csv data into json format", "expected": "csv-data/json-csv-convert", "language": "python"}
+{"query": "safely backup a live sqlite database and rotate old backups", "expected": "database/sqlite-backup", "language": null}
+{"query": "keep last 14 snapshots of a sqlite db file", "expected": "database/sqlite-backup", "language": "python"}
+{"query": "count most frequent error messages in server log files", "expected": "text-processing/log-error-summary", "language": null}
+{"query": "summarize exceptions and tracebacks across application logs", "expected": "text-processing/log-error-summary", "language": "python"}
+{"query": "generate a markdown table of contents from headings", "expected": "text-processing/markdown-toc", "language": null}
+{"query": "build github anchor links toc for a readme file", "expected": "text-processing/markdown-toc", "language": "python"}
+{"query": "zip a project folder while skipping node_modules and .venv", "expected": "files-folders/zip-folder-archive", "language": null}
+{"query": "compress directory into timestamped archive excluding git cache", "expected": "files-folders/zip-folder-archive", "language": "python"}
+{"query": "find duplicate files on disk by sha256 hash", "expected": "files-folders/find-duplicate-files", "language": null}
+{"query": "detect identical files in downloads folder", "expected": "files-folders/find-duplicate-files", "language": "python"}
+{"query": "validate yaml or json config has required keys", "expected": "testing/yaml-json-validate", "language": null}
+{"query": "check config file syntax and missing required fields", "expected": "testing/yaml-json-validate", "language": "python"}
+{"query": "parse an rss xml feed and list article titles", "expected": "web-scraping/rss-xml-parse", "language": null}
+{"query": "extract links and dates from an xml news feed", "expected": "web-scraping/rss-xml-parse", "language": "python"}
+{"query": "check a list of urls concurrently for 200 status and latency", "expected": "http-api/async-url-checker", "language": null}
+{"query": "async health check multiple website endpoints", "expected": "http-api/async-url-checker", "language": "python"}
+{"query": "extract all email addresses or urls from a text file", "expected": "text-processing/regex-extract", "language": null}
+{"query": "pull unique ipv4 addresses or regex matches from text", "expected": "text-processing/regex-extract", "language": "python"}
+{"query": "send an email notification via smtp using env vars", "expected": "http-api/smtp-notify-env", "language": null}
+{"query": "send alert email in python without hardcoding password", "expected": "http-api/smtp-notify-env", "language": "python"}
+{"query": "group a csv by category and sum a numeric column", "expected": "csv-data/csv-group-aggregate", "language": null}
+{"query": "calculate total revenue per region from csv file", "expected": "csv-data/csv-group-aggregate", "language": "python"}
+{"query": "generate sha256sums manifest for all files in a folder", "expected": "files-folders/dir-checksums", "language": null}
+{"query": "compute file integrity hashes for release artifacts", "expected": "files-folders/dir-checksums", "language": "python"}
+{"query": "powershell script to report windows disk space usage to csv", "expected": "powershell-admin/ps-disk-report", "language": "powershell"}
+{"query": "check free space on all local windows drives", "expected": "powershell-admin/ps-disk-report", "language": null}
+{"query": "check windows service status and restart if stopped", "expected": "powershell-admin/ps-service-health", "language": "powershell"}
+{"query": "find largest files over 50mb on windows", "expected": "powershell-admin/ps-find-large-files", "language": "powershell"}
+{"query": "mirror backup folder on windows using robocopy", "expected": "windows-system/ps-robocopy-backup", "language": "powershell"}
+{"query": "list processes listening on local tcp ports in powershell", "expected": "windows-system/ps-port-listeners", "language": "powershell"}
+{"query": "fetch all pages from a paginated rest api in node", "expected": "http-api/js-paginated-fetch", "language": "javascript"}
+{"query": "summarize file count and bytes per extension in javascript", "expected": "files-folders/js-dir-tree-stats", "language": "javascript"}
+{"query": "convert csv to a markdown table in typescript", "expected": "text-processing/ts-csv-to-markdown", "language": "typescript"}
+{"query": "check git branch and dirty status across all repos in bash", "expected": "git/bash-git-status-all", "language": "bash"}
+{"query": "rotate old log files in a windows batch script", "expected": "windows-system/batch-log-rotate", "language": "batch"}
+{"query": null, "expected": null, "language": null}
+{"query": "transcribe an mp3 audio recording using whisper", "expected": null, "language": null}
+{"query": "deploy a kubernetes helm chart to eks cluster", "expected": null, "language": null}
+{"query": "train a pytorch convolutional neural network on cifar10", "expected": null, "language": null}
+{"query": "generate a qr code png image from a url", "expected": null, "language": null}
+{"query": "render a react tailwind dashboard component", "expected": null, "language": null}
+{"query": "convert an mp4 video to animated gif using ffmpeg", "expected": null, "language": null}
+{"query": "encrypt and sign gpg messages with pgp keys", "expected": null, "language": null}
+{"query": "provision a terraform aws vpc and subnet", "expected": null, "language": null}
+{"query": "connect to redis pubsub and stream messages", "expected": null, "language": null}
+{"query": "scrape dynamic javascript spa using playwright headless browser", "expected": null, "language": null}
+{"query": "run a graphql mutation against shopify storefront", "expected": null, "language": null}
+{"query": "create a docker compose stack for kafka and zookeeper", "expected": null, "language": null}
