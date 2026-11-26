@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ScriptsMCP Library</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">ScriptsMCP</div>
+      <nav class="nav">
+        <button class="nav-btn active" data-view="library">Library</button>
+        <button class="nav-btn" data-view="inbox">Inbox</button>
+        <button class="nav-btn" data-view="proposals">Proposals</button>
+        <button class="nav-btn" data-view="stats">Stats</button>
+        <button class="nav-btn" data-view="settings">Settings</button>
+      </nav>
+      <div class="collections-box">
+        <div class="section-label">Collections</div>
+        <div id="collections-list"></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <section id="view-library" class="view active">
+        <header class="toolbar">
+          <input id="search-input" type="search" placeholder="Search scripts semantically (e.g. excel bold headers)..." />
+          <select id="trust-filter">
+            <option value="">All Trust</option>
+            <option value="trusted">Trusted</option>
+            <option value="inbox">Inbox</option>
+            <option value="deprecated">Deprecated</option>
+            <option value="broken">Broken</option>
+          </select>
+          <button id="search-btn" class="primary">Search</button>
+        </header>
+        <div id="scripts-list" class="card-grid"></div>
+      </section>
+
+      <section id="view-detail" class="view">
+        <button id="back-to-lib" class="secondary">&larr; Back to Library</button>
+        <div id="detail-content"></div>
+      </section>
+
+      <section id="view-inbox" class="view">
+        <h2>Inbox Review</h2>
+        <div id="inbox-list" class="stack"></div>
+      </section>
+
+      <section id="view-proposals" class="view">
+        <h2>Curator Proposals</h2>
+        <div id="proposals-list" class="stack"></div>
+      </section>
+
+      <section id="view-stats" class="view">
+        <h2>Library &amp; Token Savings</h2>
+        <div id="stats-content"></div>
+      </section>
+
+      <section id="view-settings" class="view">
+        <h2>Settings &amp; Taxonomy</h2>
+        <div id="settings-content"></div>
+      </section>
+    </main>
+  </div>
+
+  <script>window.__SCRIPTS_TOKEN__ = "__SCRIPTS_TOKEN__";</script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
