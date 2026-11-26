@@ -1,0 +1,45 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP\\.venv\\Scripts\\scripts-mcp.exe hook pre-write"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__scripts__find_script",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP\\.venv\\Scripts\\scripts-mcp.exe hook searched"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP\\.venv\\Scripts\\scripts-mcp.exe hook track-file"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:\\Users\\Anand\\OneDrive - Xalta Technology Services Pvt Ltd\\Desktop\\SelfProjects\\ScriptsMCP\\.venv\\Scripts\\scripts-mcp.exe hook capture"
+          }
+        ]
+      }
+    ]
+  }
+}

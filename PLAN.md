@@ -526,16 +526,16 @@ Time budget from your tracker: **8–10 h/week**. Estimates assume Antigravity w
 
 ### Phase 1: Store + MCP server + capture (≈ 10–12 h)
 Learning: MCP, tool calling, Advanced Python (dataclasses/pydantic, packaging with uv, typed + tested), harness engineering.
-- [ ] `config.py`, `models.py`, `db.py` (schema §7, without the vec table yet), `store.py`, `secrets.py`.
-- [ ] `ingest.py` with exact-hash dedupe only.
-- [ ] Temporary search = FTS5 BM25 only (Phase 2 replaces it).
-- [ ] `server.py` with all six tools (§8), compact replies, events logged.
-- [ ] `hooks.py` + `scripts-mcp hook ...` commands (§12.3).
-- [ ] `scripts-mcp ingest <folder>` to bulk-load scripts; `scripts-mcp search "<q>"` for manual testing.
-- [ ] 30+ fixture scripts in `tests/fixtures/scripts/`: Excel, Word (python-docx), PDF merge, CSV clean, bulk rename, HTTP with retry, ADB screenshot pull, git branch cleanup, PowerShell disk report, image resize, JSON↔CSV, etc. Realistic code, 30–200 lines each.
-- [ ] Integration snippets in `integrations/` (§12).
-- **Tests:** save → find → copy → report round trip; secret rejection; duplicate detection; `copy_script` refuses to overwrite; hook `pre-write` deny/allow cases and fail-open on bad stdin; FTS query with special characters (`"`, `*`, `-`, `:`) does not crash.
-- **Done when:** registered in Claude Code and Antigravity, a real session asks for "make an Excel report" → agent calls `find_script` → `copy_script` → edits → runs → `report`. Recorded in `evals/results/phase1-demo.md`.
+- [x] `config.py`, `models.py`, `db.py` (schema §7, without the vec table yet), `store.py`, `secrets.py`.
+- [x] `ingest.py` with exact-hash dedupe only.
+- [x] Temporary search = FTS5 BM25 only (Phase 2 replaces it).
+- [x] `server.py` with all six tools (§8), compact replies, events logged.
+- [x] `hooks.py` + `scripts-mcp hook ...` commands (§12.3).
+- [x] `scripts-mcp ingest <folder>` to bulk-load scripts; `scripts-mcp search "<q>"` for manual testing.
+- [x] 30+ fixture scripts in `tests/fixtures/scripts/`: Excel, Word (python-docx), PDF merge, CSV clean, bulk rename, HTTP with retry, ADB screenshot pull, git branch cleanup, PowerShell disk report, image resize, JSON↔CSV, etc. Realistic code, 30–200 lines each.
+- [x] Integration snippets in `integrations/` (§12).
+- **Tests:** save → find → copy → report round trip; secret rejection; duplicate detection; `copy_script` refuses to overwrite; hook `pre-write` deny/allow cases and fail-open on bad stdin; FTS query with special characters (`"`, `*`, `-`, `:`) does not crash. (18/18 passing)
+- **Done when:** registered in Claude Code and Antigravity, a real session asks for "make an Excel report" → agent calls `find_script` → `copy_script` → edits → runs → `report`. Recorded in `evals/results/phase1-demo.md` (programmatic MCP round-trip verified; global user MCP registration left to owner).
 
 ### Phase 2: Real search: chunking, embeddings, hybrid, reranking (≈ 10–12 h)
 Learning: chunking strategies + overlap, embeddings, retrieval, reranking, RAG; asyncio / `run_in_executor` for embedding off the event loop.

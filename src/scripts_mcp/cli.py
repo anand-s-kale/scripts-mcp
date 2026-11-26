@@ -1,4 +1,9 @@
-"""CLI entry point for scripts-mcp."""
+"""Import-light CLI entry point for scripts-mcp."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -9,6 +14,8 @@ app = typer.Typer(
     help="Local self-growing script library MCP server.",
     no_args_is_help=True,
 )
+hook_app = typer.Typer(name="hook", help="Claude Code hook handlers.", no_args_is_help=True)
+app.add_typer(hook_app, name="hook")
 
 
 @app.callback()
@@ -20,3 +27,96 @@ def main() -> None:
 def version() -> None:
     """Print the scripts-mcp version."""
     typer.echo(f"scripts-mcp {__version__}")
+
+
+@app.command()
+def serve() -> None:
+    """Start the MCP stdio server."""
+    from scripts_mcp.server import run_stdio_server
+
+    run_stdio_server()
+
+
+@app.command()
+def ingest(
+    folder: Annotated[Path, typer.Argument(help="Folder of scripts to ingest.")],
+    trust: Annotated[str, typer.Option(help="Initial trust state: inbox or trusted.")] = "inbox",
+) -> None:
+    """Bulk-load scripts from a folder into the library."""
+    from scripts_mcp.config import Config
+    from scripts_mcp.db import connect, init_schema
+    from scripts_mcp.ingest import ingest_folder
+
+    cfg = Config()
+    cfg.ensure_dirs()
+    conn = connect(cfg.db_path)
+    try:
+        init_schema(conn)
+        results = ingest_folder(conn, cfg, folder, trust=trust)
+        for res in results:
+            typer.echo(f"[{res.status}] {res.id or '-'} - {res.reason}")
+    finally:
+        conn.close()
+
+
+@app.command()
+def search(
+    query: Annotated[str, typer.Argument(help="Task description to search for.")],
+    language: Annotated[str | None, typer.Option(help="Filter by language.")] = None,
+    collection: Annotated[str | None, typer.Option(help="Filter by collection.")] = None,
+    top_k: Annotated[int, typer.Option(help="Max hits to return.")] = 3,
+    include_inbox: Annotated[bool, typer.Option(help="Include inbox scripts.")] = False,
+) -> None:
+    """Search the script library from the command line."""
+    from scripts_mcp.config import Config
+    from scripts_mcp.db import connect, init_schema
+    from scripts_mcp.search import find_scripts
+
+    cfg = Config()
+    conn = connect(cfg.db_path)
+    try:
+        init_schema(conn)
+        res = find_scripts(
+            conn,
+            cfg,
+            query,
+            language=language,
+            collection=collection,
+            top_k=top_k,
+            include_inbox=include_inbox,
+        )
+        typer.echo(res.model_dump_json(indent=2))
+    finally:
+        conn.close()
+
+
+@hook_app.command("pre-write")
+def hook_pre_write() -> None:
+    """PreToolUse Write hook."""
+    from scripts_mcp.hooks import run_hook
+
+    raise typer.Exit(code=run_hook("pre-write"))
+
+
+@hook_app.command("searched")
+def hook_searched() -> None:
+    """PostToolUse find_script hook."""
+    from scripts_mcp.hooks import run_hook
+
+    raise typer.Exit(code=run_hook("searched"))
+
+
+@hook_app.command("track-file")
+def hook_track_file() -> None:
+    """PostToolUse Write|Edit hook."""
+    from scripts_mcp.hooks import run_hook
+
+    raise typer.Exit(code=run_hook("track-file"))
+
+
+@hook_app.command("capture")
+def hook_capture() -> None:
+    """Stop hook to copy candidate scripts to inbox."""
+    from scripts_mcp.hooks import run_hook
+
+    raise typer.Exit(code=run_hook("capture"))
