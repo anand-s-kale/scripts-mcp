@@ -193,3 +193,37 @@ The `pre-write` hook only catches the `Write` tool creating a new script file. `
 | B8, P6–P8 | Low | various | Mixed | Optional |
 
 **Merge rule:** merge to `main` only when B1–B5 and P1 are fixed with regression tests, the five check commands pass, and the `agent` eval row meets No-Match Acc ≥ 0.80 (or the owner explicitly accepts a lower number written into PLAN.md).
+
+---
+
+## 5. Verification of the merged fixes (Opus, 2026-11-27, on `main` @ `a7c5f45`, Windows)
+
+The original reproductions were re-run against `main`, on scratch copies only.
+
+| Item | Result on `main` |
+|---|---|
+| B1 | **Fixed.** An absolute-path `item_id` gives `unsafe_path`, and the target folder is untouched. |
+| P1 | **Fixed.** `POST /api/inbox/%2E%2E/reject` returns `400 Unsafe path component`, and the data folder survives. |
+| B2 | **Fixed.** With `sqlite_vec` unavailable on a copy of the real library, `has_vec_table` is `False`; reindex (32 scripts) and a `based_on` new version both succeed. |
+| B3 | **Fixed for accuracy.** "translate this text to french" and "the" now return `hits=[]`. Token cost regressed; see V2. |
+| B4 | **Fixed.** `tasks.py` has no subprocess or validation call left. Generalisations are always proposals. |
+| B5 | **Fixed for `claude`:** a real call through `…\npm\claude.CMD` returned `{"ok": true}`. **Broken for `agy`;** see V1. |
+| Checks | ruff and mypy pass on core and all-extras; pytest passes (46). One run with `--all-extras` had **1 failure** that did not happen again in 2 reruns (V3). |
+
+### Remaining issues (follow-up PR)
+
+#### V1. The `agy` curator backend fails on every call (high when agy is selected; `auto` picks `claude` first on this machine)
+- `agy -p` takes the prompt as **its own value**. The current command `[agy, "-p", "--output-format", …]` with the prompt on stdin fails with: `-p took "--output-format" as its prompt`. Checked: `agy -p -` does **not** read stdin either. My review's advice to "send the prompt on stdin for every backend" was wrong for agy. Put the prompt right after `-p` (`[exe, "-p", prompt, "--output-format", "json", …]`).
+- agy's JSON envelope puts the answer in **`response`**, not `result`. `extract_json_payload` only unwraps `result`, so it would still fail validation after the argv fix. Handle both keys.
+- `--disable-slash-commands` makes agy ignore `--mode plan` (agy prints this warning). Drop that flag, or drop `--mode plan` and rely on `--sandbox`.
+- The unit test mocked `subprocess.run`, so it didn't catch this. Add a test that checks the argv order for agy and that `extract_json_payload` handles the `response` envelope. One real `agy` call costs about 28k input tokens, so the curator should batch items per call where it can.
+
+#### V2. `find_script` replies are 4× larger than before (medium, token cost, goes against D6)
+The catalog is attached whenever `len(hits) < top_k` (`search.py:438`). With the new floor that is nearly every call, **even when there is a good hit**. On the fixture library, `"excel report with bold headers"` returns 1 correct hit **plus 30 catalog entries**: about 5,000 characters (~1,250 tokens), compared with about 300 tokens before. This lands on every script search, in every session. Also, the catalog is ordered by `uses`, not by the query, so on a large library the 30 entries have little to do with the request.
+- **Fix:** attach the catalog only when `hits == []`, lower the default `catalog_fallback_limit` to about 10–15, and filter or rank the catalog by query (for example by collection or language from the best BM25 chunk) instead of global `uses`. Add a token-budget test: a reply with at least one hit stays under about 400 tokens.
+
+#### V3. One flaky test on Windows (low)
+One `uv run --all-extras pytest` run on Windows showed `1 failed, 45 passed`. Two later full runs passed (46/46). It was probably a timing or latency test, and it may have been slowed by other work running at the same time. If it happens again, run `pytest -rf` to get its name and add a wider timing margin or mark it `slow`.
+
+#### V4. `gemini --sandbox` needs Docker or Podman (low, unverified)
+The Gemini CLI sandbox flag needs a container runtime. Without one, the gemini backend may fail on every call. The fallback chain covers it, but it should be logged clearly.
