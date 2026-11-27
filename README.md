@@ -52,14 +52,15 @@ Instead of regenerating 150-line throwaway scripts from scratch, the agent gets 
 
 ## Retrieval Evaluation (68 Queries, 32 Fixture Scripts)
 
-Evaluated with `uv run scripts-mcp eval retrieval --configs all` (`MIN_SCORE=0.08`, `RERANK_CANDIDATES=6`):
+Evaluated with `uv run --all-extras scripts-mcp eval retrieval --configs all` (`AGENT_MIN_SCORE=0.42`, `MIN_SCORE=0.08`, `RERANK_CANDIDATES=6`):
 
 | Config | Recall@1 | Recall@3 | MRR | No-Match Acc | p50 (ms) | p95 (ms) |
 |---|---:|---:|---:|---:|---:|---:|
-| `bm25` | 0.946 | 0.982 | 0.961 | 0.000 | 1.1 | 1.7 |
-| `vector` | 0.982 | 1.000 | 0.991 | 0.000 | 12.1 | 14.2 |
-| `hybrid` | 0.964 | 1.000 | 0.982 | 0.000 | 13.8 | 21.1 |
-| `hybrid+rerank` | **0.964** | **0.964** | **0.964** | **1.000** | 233.9 | **378.3** |
+| `agent` (default) | **0.929** | **0.946** | **0.938** | **0.917** | 0.9 | **1.6** |
+| `bm25` | 0.946 | 0.982 | 0.961 | 0.000 | 0.9 | 1.1 |
+| `vector` | 0.982 | 1.000 | 0.991 | 0.000 | 6.8 | 7.6 |
+| `hybrid` | 0.964 | 1.000 | 0.982 | 0.000 | 7.5 | 8.1 |
+| `hybrid+rerank` | **0.964** | **0.964** | **0.964** | **1.000** | 67.6 | **74.3** |
 
 ---
 
