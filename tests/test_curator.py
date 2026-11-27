@@ -16,6 +16,7 @@ from scripts_mcp.curator.run import (
     accept_proposal,
     backup_database,
     list_proposals,
+    reject_proposal,
     run_curator,
 )
 from scripts_mcp.curator.schedule import build_schtasks_create_cmd, build_schtasks_delete_cmd

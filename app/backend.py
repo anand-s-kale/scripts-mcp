@@ -22,7 +22,7 @@ from scripts_mcp.db import connect, fetch_script_meta, init_schema, row_to_scrip
 from scripts_mcp.ingest import save_script
 from scripts_mcp.models import SCRIPT_EXTENSIONS, TrustState
 from scripts_mcp.search import find_scripts
-from scripts_mcp.store import list_collections, safe_child, script_dir, set_script_trust
+from scripts_mcp.store import list_collections, safe_child, set_script_trust
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
