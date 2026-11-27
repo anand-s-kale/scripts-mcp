@@ -180,8 +180,11 @@ def test_generalise_auto_accept_and_failure_leaves_proposal(tmp_path: Path) -> N
     res = generalise_scripts(conn, cfg, llm)
     assert res["auto_accepted"] == ["misc/greet"]
 
+    # P3: the validated generalisation is stored as v2 but stays pending owner approval;
+    # the trusted v1 is still what agents are served.
     meta = fetch_script_meta(conn, "misc/greet")
-    assert meta is not None and meta.current_ver == 2
+    assert meta is not None and meta.current_ver == 1
+    assert meta.pending is not None and meta.pending.ver == 2
     assert "Hello Anand" in Path(meta.versions[0].path).read_text(encoding="utf-8")
 
     # Broken candidate should NOT auto-accept; it should write a pending proposal

@@ -215,6 +215,7 @@ def accept_proposal(
                 description=meta.description,
                 based_on=meta.id,
                 source="curator",
+                promote=True,  # owner accepted this proposal: make it current
             )
     elif kind == "new_collection":
         col_name = str(data["collection_name"])

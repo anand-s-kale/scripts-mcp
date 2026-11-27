@@ -24,7 +24,7 @@ from scripts_mcp.db import deserialize_f32, fetch_script_meta, has_vec_table
 from scripts_mcp.dedupe import build_minhash, cosine_similarity
 from scripts_mcp.ingest import save_script
 from scripts_mcp.models import Language, slugify, utc_now_iso
-from scripts_mcp.store import script_dir
+from scripts_mcp.store import script_home
 
 
 class GeneraliseResult(BaseModel):
@@ -239,7 +239,7 @@ def generalise_scripts(
         if not diff_text:
             continue
 
-        sdir = script_dir(config, meta.collection, meta.slug)
+        sdir = script_home(config, meta.id)
         test_file = sdir / "tests" / "test_script.py"
         passed, reason = _validate_candidate_in_sandbox(
             res.code, meta.language, test_file if test_file.is_file() else None
@@ -307,7 +307,7 @@ def write_smoke_tests(
         meta = fetch_script_meta(conn, str(row["id"]))
         if meta is None:
             continue
-        sdir = script_dir(config, meta.collection, meta.slug)
+        sdir = script_home(config, meta.id)
         test_path = sdir / "tests" / "test_script.py"
         if test_path.is_file():
             continue

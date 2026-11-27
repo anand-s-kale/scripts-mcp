@@ -18,6 +18,7 @@ from scripts_mcp.models import (
     ChunkRecord,
     DepSpec,
     ParamSpec,
+    PendingUpdate,
     ScriptMeta,
     ScriptVersion,
     utc_now_iso,
@@ -128,7 +129,8 @@ CREATE TABLE IF NOT EXISTS scripts (
   last_success            TEXT,
   synthetic_queries_json  TEXT,
   entities_json           TEXT,
-  generalise_reviewed_ver INTEGER NOT NULL DEFAULT 0
+  generalise_reviewed_ver INTEGER NOT NULL DEFAULT 0,
+  pending_json            TEXT
 );
 
 CREATE TABLE IF NOT EXISTS versions (
@@ -252,6 +254,8 @@ def _migrate_scripts_columns(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE scripts ADD COLUMN generalise_reviewed_ver INTEGER NOT NULL DEFAULT 0"
         )
+    if "pending_json" not in cols:
+        conn.execute("ALTER TABLE scripts ADD COLUMN pending_json TEXT")
 
 
 def init_schema(
@@ -361,8 +365,8 @@ def upsert_script(conn: sqlite3.Connection, meta: ScriptMeta) -> None:
           id, collection, slug, title, description, language, usage,
           params_json, deps_json, tags_json, trust, current_ver, source,
           created_at, updated_at, uses, successes, failures, consecutive_failures, last_success,
-          synthetic_queries_json, entities_json, generalise_reviewed_ver
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          synthetic_queries_json, entities_json, generalise_reviewed_ver, pending_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           collection = excluded.collection,
           slug = excluded.slug,
@@ -384,7 +388,8 @@ def upsert_script(conn: sqlite3.Connection, meta: ScriptMeta) -> None:
           last_success = excluded.last_success,
           synthetic_queries_json = excluded.synthetic_queries_json,
           entities_json = excluded.entities_json,
-          generalise_reviewed_ver = excluded.generalise_reviewed_ver
+          generalise_reviewed_ver = excluded.generalise_reviewed_ver,
+          pending_json = excluded.pending_json
         """,
         (
             meta.id,
@@ -410,6 +415,7 @@ def upsert_script(conn: sqlite3.Connection, meta: ScriptMeta) -> None:
             json.dumps(meta.synthetic_queries),
             json.dumps(meta.entities),
             meta.generalise_reviewed_ver,
+            meta.pending.model_dump_json() if meta.pending is not None else None,
         ),
     )
 
@@ -508,6 +514,11 @@ def row_to_script_meta(
         synthetic_queries=[str(q) for q in syn_raw],
         entities=[str(e) for e in ent_raw],
         generalise_reviewed_ver=rev_ver,
+        pending=(
+            PendingUpdate.model_validate_json(row["pending_json"])
+            if "pending_json" in row_keys and row["pending_json"]
+            else None
+        ),
         versions=versions or [],
     )
 

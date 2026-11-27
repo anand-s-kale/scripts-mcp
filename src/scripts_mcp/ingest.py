@@ -38,6 +38,7 @@ from scripts_mcp.models import (
     DepSpec,
     Language,
     ParamSpec,
+    PendingUpdate,
     SaveResponse,
     ScriptMeta,
     ScriptVersion,
@@ -47,7 +48,7 @@ from scripts_mcp.models import (
     utc_now_iso,
 )
 from scripts_mcp.secrets import scan_secrets
-from scripts_mcp.store import script_dir, write_meta_mirror
+from scripts_mcp.store import script_home, write_meta_mirror
 
 _JS_IMPORT_RE = re.compile(
     r"""(?:import\s+.*?\s+from\s+|require\s*\(\s*)['"]([^'"./][^'"]*)['"]"""
@@ -151,6 +152,80 @@ def _resolve_embedder(
     return None
 
 
+def _apply_version_update(
+    conn: sqlite3.Connection,
+    config: Config,
+    meta: ScriptMeta,
+    update: PendingUpdate,
+    content: str,
+    svc: EmbeddingService | None,
+) -> None:
+    """Make ``update.ver`` the current version: metadata, chunks, and meta.json mirror."""
+    meta.current_ver = update.ver
+    meta.title = update.title
+    meta.description = update.description
+    meta.usage = update.usage
+    meta.params = update.params
+    meta.deps = update.deps
+    meta.tags = update.tags
+    if update.synthetic_queries is not None:
+        meta.synthetic_queries = update.synthetic_queries
+    if update.entities is not None:
+        meta.entities = update.entities
+    if meta.pending is not None and meta.pending.ver <= update.ver:
+        meta.pending = None
+    meta.updated_at = utc_now_iso()
+    upsert_script(conn, meta)
+    chunks = build_all_chunks(meta, content)
+    vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
+    replace_chunks(conn, meta.id, chunks, vectors=vectors)
+    write_meta_mirror(config, meta)
+
+
+def promote_pending_version(
+    conn: sqlite3.Connection,
+    config: Config,
+    script_id: str,
+    *,
+    embedder: EmbeddingService | None = None,
+) -> ScriptMeta:
+    """Owner approval: make the pending version current (trust is kept)."""
+    meta = fetch_script_meta(conn, script_id)
+    if meta is None:
+        raise KeyError(f"Script not found: {script_id}")
+    if meta.pending is None:
+        raise ValueError(f"No pending version for {script_id}")
+    pending = meta.pending
+    ver_obj = next((v for v in meta.versions if v.ver == pending.ver), None)
+    if ver_obj is None or not Path(ver_obj.path).is_file():
+        raise ValueError(f"Pending version v{pending.ver} file missing for {script_id}")
+    content = Path(ver_obj.path).read_text(encoding="utf-8", errors="replace")
+    svc = _resolve_embedder(conn, config, embedder, None)
+    _apply_version_update(conn, config, meta, pending, content, svc)
+    log_event(
+        conn, "promote", agent=config.agent, script_id=meta.id, payload={"ver": pending.ver}
+    )
+    conn.commit()
+    return meta
+
+
+def reject_pending_version(conn: sqlite3.Connection, config: Config, script_id: str) -> ScriptMeta:
+    """Owner rejection: drop the pending marker (the version file is kept as history)."""
+    meta = fetch_script_meta(conn, script_id)
+    if meta is None:
+        raise KeyError(f"Script not found: {script_id}")
+    if meta.pending is None:
+        raise ValueError(f"No pending version for {script_id}")
+    ver = meta.pending.ver
+    meta.pending = None
+    meta.updated_at = utc_now_iso()
+    upsert_script(conn, meta)
+    write_meta_mirror(config, meta)
+    log_event(conn, "reject_pending", agent=config.agent, script_id=meta.id, payload={"ver": ver})
+    conn.commit()
+    return meta
+
+
 def save_script(
     conn: sqlite3.Connection,
     config: Config,
@@ -171,8 +246,14 @@ def save_script(
     entities: list[str] | None = None,
     embedder: EmbeddingService | None = None,
     embed_vectors: bool | None = None,
+    promote: bool | None = None,
 ) -> SaveResponse:
-    """Ingest a script file into the library, scanning secrets, chunking, and embedding."""
+    """Ingest a script file into the library, scanning secrets, chunking, and embedding.
+
+    With ``based_on``: ``promote=None`` (default) stores the new version as *pending* when
+    the parent is trusted, else makes it current; ``True`` always makes it current (owner
+    approval, e.g. accepting a proposal in the desktop app); ``False`` always pends.
+    """
     src_path = Path(path).expanduser().resolve()
     if not src_path.is_file():
         return SaveResponse(status="rejected", reason=f"File not found: {src_path}")
@@ -227,8 +308,9 @@ def save_script(
                 status="rejected",
                 reason=f"based_on script not found: {based_on}",
             )
-        new_ver = parent_meta.current_ver + 1
-        target_dir = script_dir(config, parent_meta.collection, parent_meta.slug) / f"v{new_ver}"
+        # Number past every stored version (a pending one may already hold current+1).
+        new_ver = max([v.ver for v in parent_meta.versions] + [parent_meta.current_ver]) + 1
+        target_dir = script_home(config, parent_meta.id) / f"v{new_ver}"
         target_dir.mkdir(parents=True, exist_ok=True)
         dest_file = target_dir / f"script{ext}"
         shutil.copy2(src_path, dest_file)
@@ -242,28 +324,54 @@ def save_script(
             created_at=now,
             note=f"Saved from {src_path.name}",
         )
-        parent_meta.current_ver = new_ver
-        parent_meta.title = title.strip() or parent_meta.title
-        parent_meta.description = clean_desc or parent_meta.description
-        parent_meta.usage = usage or parent_meta.usage
-        if param_specs:
-            parent_meta.params = param_specs
-        parent_meta.deps = deps
-        if tags:
-            parent_meta.tags = tags
-        if synthetic_queries is not None:
-            parent_meta.synthetic_queries = [q.strip() for q in synthetic_queries if q.strip()]
-        if entities is not None:
-            parent_meta.entities = [e.strip() for e in entities if e.strip()]
-        parent_meta.updated_at = now
+        update = PendingUpdate(
+            ver=new_ver,
+            title=title.strip() or parent_meta.title,
+            description=clean_desc or parent_meta.description,
+            usage=usage or parent_meta.usage,
+            params=param_specs or parent_meta.params,
+            deps=deps,
+            tags=tags or parent_meta.tags,
+            synthetic_queries=(
+                [q.strip() for q in synthetic_queries if q.strip()]
+                if synthetic_queries is not None
+                else None
+            ),
+            entities=(
+                [e.strip() for e in entities if e.strip()] if entities is not None else None
+            ),
+            source=source,
+            created_at=now,
+        )
         parent_meta.versions.append(ver_obj)
-
-        upsert_script(conn, parent_meta)
         insert_version(conn, ver_obj)
-        chunks = build_all_chunks(parent_meta, content)
-        vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
-        replace_chunks(conn, parent_meta.id, chunks, vectors=vectors)
-        write_meta_mirror(config, parent_meta)
+
+        # P3: a new version of a trusted script never replaces what agents are served
+        # until the owner promotes it (desktop app). Untrusted parents update directly.
+        make_pending = promote is False or (promote is None and parent_meta.trust == "trusted")
+        if make_pending:
+            parent_meta.pending = update
+            parent_meta.updated_at = now
+            upsert_script(conn, parent_meta)
+            write_meta_mirror(config, parent_meta)
+            log_event(
+                conn,
+                "save",
+                agent=source or config.agent,
+                script_id=parent_meta.id,
+                payload={"status": "pending_version", "ver": new_ver},
+            )
+            conn.commit()
+            return SaveResponse(
+                id=parent_meta.id,
+                status="pending_version",
+                reason=(
+                    f"Saved v{new_ver} of {parent_meta.id} as pending owner approval; "
+                    f"trusted v{parent_meta.current_ver} stays current."
+                ),
+            )
+
+        _apply_version_update(conn, config, parent_meta, update, content, svc)
         log_event(
             conn,
             "save",
@@ -283,7 +391,7 @@ def save_script(
     slug = _unique_slug(conn, coll, base_slug)
     script_id = f"{coll}/{slug}"
 
-    target_dir = script_dir(config, coll, slug) / "v1"
+    target_dir = script_home(config, script_id) / "v1"
     target_dir.mkdir(parents=True, exist_ok=True)
     dest_file = target_dir / f"script{ext}"
     shutil.copy2(src_path, dest_file)
@@ -489,9 +597,19 @@ def rebuild_index_from_disk(
     try:
         init_schema(conn, embed_model=config.embed_model, embed_dims=config.embed_dims)
         svc = _resolve_embedder(conn, config, embedder, embed_vectors=None)
-        count = 0
+        # P4: older regroup code could leave two mirrors for one id (home folder plus a
+        # meta.json-only copy under the new collection). Keep the newest per id; on a tie,
+        # prefer the mirror in the id's home folder.
+        best: dict[str, tuple[str, bool, ScriptMeta]] = {}
         for meta_file in sorted(config.library_dir.glob("*/*/meta.json")):
             meta = ScriptMeta.model_validate_json(meta_file.read_text(encoding="utf-8"))
+            at_home = meta_file.parent == script_home(config, meta.id)
+            key = (meta.updated_at, at_home)
+            if meta.id not in best or key > best[meta.id][:2]:
+                best[meta.id] = (meta.updated_at, at_home, meta)
+
+        count = 0
+        for _, _, meta in best.values():
             upsert_script(conn, meta)
             for ver_obj in meta.versions:
                 insert_version(conn, ver_obj)

@@ -34,16 +34,47 @@ def safe_child(base: Path, name: str) -> Path:
 
 
 def script_dir(config: Config, collection: str, slug: str) -> Path:
-    """Return the directory for a script inside the library."""
+    """Return the directory for ``<collection>/<slug>`` inside the library."""
     return config.library_dir / collection / slug
+
+
+def script_home(config: Config, script_id: str) -> Path:
+    """Folder holding a script's versions and meta.json.
+
+    Tied to the immutable id (``<collection-at-creation>/<slug>``), never to the current
+    ``collection`` label, so regrouping a script does not move or duplicate its files (P4).
+    """
+    collection, _, slug = script_id.partition("/")
+    return script_dir(config, collection, slug)
+
+
+def _remove_stale_mirror(config: Config, meta: ScriptMeta, home: Path) -> None:
+    """Delete a meta.json-only folder left at <collection>/<slug> by older regroup code."""
+    stale_dir = script_dir(config, meta.collection, meta.slug)
+    if stale_dir == home or not stale_dir.is_dir():
+        return
+    library = config.library_dir.resolve()
+    if not stale_dir.resolve().is_relative_to(library):
+        return
+    contents = list(stale_dir.iterdir())
+    if [p.name for p in contents] != ["meta.json"]:
+        return  # real script files live there; never touch them
+    try:
+        stale = ScriptMeta.model_validate_json(contents[0].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if stale.id == meta.id:
+        contents[0].unlink()
+        stale_dir.rmdir()
 
 
 def write_meta_mirror(config: Config, meta: ScriptMeta) -> Path:
     """Write meta.json alongside the script versions so the library survives DB loss."""
-    target_dir = script_dir(config, meta.collection, meta.slug)
+    target_dir = script_home(config, meta.id)
     target_dir.mkdir(parents=True, exist_ok=True)
     meta_path = target_dir / "meta.json"
     meta_path.write_text(meta.model_dump_json(indent=2), encoding="utf-8")
+    _remove_stale_mirror(config, meta, target_dir)
     return meta_path
 
 

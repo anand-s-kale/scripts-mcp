@@ -181,7 +181,7 @@ ScriptsMCP/
 ```
 
 `slug` = lower-case, `a-z0-9-`, max 60 chars, unique inside a collection.
-`id` = `<collection>/<slug>` (for example `excel/make-report`). IDs never change. A move is a new ID plus an alias row.
+`id` = `<collection>/<slug>` (for example `excel/make-report`), fixed at creation. IDs never change. The script's folder (`library\<id>\`, holding its versions and `meta.json`) is tied to the id. `collection` is a **label**: regrouping changes the label in the DB and in `meta.json`, never the id or the folder (decided 2026-11-27, review item P4). `rebuild-index` keeps the newest `meta.json` per id, so libraries regrouped by older code recover the right collection.
 
 ---
 
@@ -301,7 +301,7 @@ Pipeline (`ingest.py`), in this order:
 2. **Secret scan** (§9). If anything is found → `rejected` and list the line numbers (never the values).
 3. Detect language from extension if not given.
 4. Extract deps (Python: imports minus stdlib, via `sys.stdlib_module_names`; JS: `require`/`import`; PowerShell: `Import-Module`).
-5. **Dedupe** (§10). Exact hash match → `duplicate` + existing id. If `based_on` is explicitly provided and valid → save as **new version** of that script. Other near-duplicates → save as `inbox` linked to the candidate so the Phase 4 curator can propose a merge (never silently version an unrelated script). Otherwise a new script.
+5. **Dedupe** (§10). Exact hash match → `duplicate` + existing id. If `based_on` is explicitly provided and valid → save as a **new version** of that script. If the parent is `trusted`, the new version is stored but only **pending** (`status: "pending_version"`, `meta.pending`): search, `get_script` and `copy_script` keep serving the trusted current version until the owner approves it in the desktop app (Script detail → Approve / Reject, with a diff). Untrusted parents update directly. No MCP tool can promote a pending version (decided 2026-11-27, review item P3). Accepting a generalise proposal in the app counts as approval. Other near-duplicates → save as `inbox` linked to the candidate so the Phase 4 curator can propose a merge (never silently version an unrelated script). Otherwise a new script.
 6. If `collection` is missing, put it in `uncategorised` (the curator moves it later).
 7. Write files + `meta.json`, chunk, embed, index. Status `inbox`.
 
@@ -515,7 +515,7 @@ Safety rules for the curator:
   4. **Proposals**: curator merges and generalisations with side-by-side diff; Accept / Reject.
   5. **Stats**: searches per day, hit rate, copies, estimated tokens saved, top scripts, agents compared.
   6. **Settings**: models, thresholds, curator schedule, taxonomy editor.
-- Backend binds to `127.0.0.1` only, random port, with a per-launch token.
+- Backend binds to `127.0.0.1` only, random port, with a per-launch token. Requests with a `Host` other than `127.0.0.1`/`localhost` are refused (DNS rebinding). The token is passed in the launch URL fragment (`#token=…`, never sent to the server) and is not embedded in served HTML (review item P2).
 
 ## 16. Fine-tuning (Phase 6, optional)
 After ~3 months of use, `events` holds real `(query → copied script → worked)` triples.
