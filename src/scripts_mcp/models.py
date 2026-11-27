@@ -95,6 +95,26 @@ class ScriptVersion(BaseModel):
     note: str | None = None
 
 
+class PendingUpdate(BaseModel):
+    """A new version of a trusted script waiting for owner approval (P3).
+
+    The file is already stored as version ``ver``, but ``current_ver`` (the version that
+    search, get and copy serve) is not moved until the owner promotes it.
+    """
+
+    ver: int
+    title: str
+    description: str = Field(max_length=300)
+    usage: str | None = None
+    params: list[ParamSpec] = Field(default_factory=list)
+    deps: list[DepSpec] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    synthetic_queries: list[str] | None = None
+    entities: list[str] | None = None
+    source: str | None = None
+    created_at: str
+
+
 class ScriptMeta(BaseModel):
     """Full metadata for a script in the library (mirrored to meta.json)."""
 
@@ -122,6 +142,7 @@ class ScriptMeta(BaseModel):
     synthetic_queries: list[str] = Field(default_factory=list)
     entities: list[str] = Field(default_factory=list)
     generalise_reviewed_ver: int = 0
+    pending: PendingUpdate | None = None
     versions: list[ScriptVersion] = Field(default_factory=list)
 
 
@@ -192,7 +213,7 @@ class SaveResponse(BaseModel):
     """MCP response payload for save_script."""
 
     id: str | None = None
-    status: Literal["inbox", "new_version", "duplicate", "rejected"]
+    status: Literal["inbox", "new_version", "pending_version", "duplicate", "rejected"]
     reason: str
     findings: list[SecretFinding] = Field(default_factory=list)
 

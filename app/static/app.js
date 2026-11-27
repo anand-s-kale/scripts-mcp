@@ -1,4 +1,16 @@
-const TOKEN = window.__SCRIPTS_TOKEN__ || "";
+// The launcher opens http://127.0.0.1:<port>/#token=<token>. The fragment is never sent
+// to the server, so the token never appears in served HTML (blocks DNS-rebinding theft).
+function readLaunchToken() {
+  const m = /(?:^#|&)token=([^&]+)/.exec(window.location.hash || "");
+  if (m) {
+    const tok = decodeURIComponent(m[1]);
+    try { sessionStorage.setItem("scriptsToken", tok); } catch (e) { /* storage blocked */ }
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    return tok;
+  }
+  try { return sessionStorage.getItem("scriptsToken") || ""; } catch (e) { return ""; }
+}
+const TOKEN = readLaunchToken();
 let activeCollection = "";
 
 async function api(path, opts = {}) {
@@ -62,10 +74,25 @@ async function openDetail(id) {
       <button class="danger" onclick="setTrust('${m.id}','broken')">Mark Broken</button>
       <button class="secondary" onclick="openFolder('${m.id}')">Open Folder</button>
     </div>
+    ${m.pending ? `
+    <div class="pending-box">
+      <h3>Pending v${m.pending.ver} (not served to agents until you approve)</h3>
+      <p>Saved by ${escapeHtml(m.pending.source || "an agent")} at ${escapeHtml(m.pending.created_at)}</p>
+      <div class="meta-row">
+        <button onclick="decidePending('${m.id}','approve')">Approve v${m.pending.ver}</button>
+        <button class="danger" onclick="decidePending('${m.id}','reject')">Reject</button>
+      </div>
+      <pre>${escapeHtml(data.pending_diff)}</pre>
+    </div>` : ""}
     <h3>Code (v${data.active_version})</h3>
     <pre>${escapeHtml(data.code)}</pre>
   `;
 }
+
+window.decidePending = async (id, action) => {
+  await api(`/api/scripts/${id}/pending/${action}`, { method: "POST" });
+  await openDetail(id);
+};
 
 window.setTrust = async (id, trust) => {
   await api(`/api/scripts/${id}/status`, { method: "POST", body: JSON.stringify({ trust }) });

@@ -43,3 +43,4 @@ pre { background: #0b1220; border: 1px solid var(--border); border-radius: 8px; 
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
 .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
 .stat-val { font-size: 24px; font-weight: 700; margin-top: 4px; }
+.pending-box { border: 1px solid var(--warn); border-radius: 10px; padding: 12px 16px; margin: 12px 0; background: var(--surface-2); }

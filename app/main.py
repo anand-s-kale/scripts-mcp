@@ -26,6 +26,8 @@ def launch_ui(*, browser: bool = False, no_open: bool = False, port: int = 0) ->
     token = secrets.token_urlsafe(32)
     chosen_port = port or _free_port()
     url = f"http://127.0.0.1:{chosen_port}/"
+    # Token travels in the URL fragment: browsers never send it to the server.
+    launch_url = f"{url}#token={token}"
     fastapi_app = create_app(cfg, token=token)
 
     server = uvicorn.Server(
@@ -35,6 +37,8 @@ def launch_ui(*, browser: bool = False, no_open: bool = False, port: int = 0) ->
     thread.start()
     time.sleep(0.4)
     print(f"ScriptsMCP UI running at {url}", flush=True)
+    if no_open:
+        print(f"Open this URL to sign in (keep it private): {launch_url}", flush=True)
 
     if no_open:
         try:
@@ -45,7 +49,7 @@ def launch_ui(*, browser: bool = False, no_open: bool = False, port: int = 0) ->
         return
 
     if browser:
-        webbrowser.open(url)
+        webbrowser.open(launch_url)
         try:
             while thread.is_alive():
                 time.sleep(0.5)
@@ -55,6 +59,6 @@ def launch_ui(*, browser: bool = False, no_open: bool = False, port: int = 0) ->
 
     import webview
 
-    webview.create_window("ScriptsMCP Library", url, width=1280, height=820)
+    webview.create_window("ScriptsMCP Library", launch_url, width=1280, height=820)
     webview.start()
     server.should_exit = True

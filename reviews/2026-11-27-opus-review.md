@@ -227,3 +227,15 @@ One `uv run --all-extras pytest` run on Windows showed `1 failed, 45 passed`. Tw
 
 #### V4. `gemini --sandbox` needs Docker or Podman (low, unverified)
 The Gemini CLI sandbox flag needs a container runtime. Without one, the gemini backend may fail on every call. The fallback chain covers it, but it should be logged clearly.
+
+---
+
+## 6. P2, P3, P4 fixed (Opus, 2026-11-27, branch `claude/review-p2-p4`)
+
+| Item | Fix | Tests |
+|---|---|---|
+| P2 | `TrustedHostMiddleware` allows only `127.0.0.1`/`localhost`. `GET /` no longer embeds the token; the launcher opens `…/#token=<t>` (the fragment never reaches the server), and `app.js` moves the token to `sessionStorage` and strips it from the address bar. | `test_desktop_app_rejects_foreign_host_header` (3 hosts); `test_desktop_app_auth_and_all_six_screens` asserts the token is not in the HTML. |
+| P3 | `save_script(based_on=<trusted id>)` stores the new version as **pending** (`meta.pending`, `status: "pending_version"`); current version, metadata and search chunks are unchanged. Only the owner promotes it (`promote_pending_version` / `reject_pending_version`, desktop app Script detail with a diff, or accepting a proposal). Untrusted parents and `promote=True` update directly. The scheduled curator's auto-accepted generalisations now also land as pending. No MCP tool can promote. | `tests/test_review_p3_p4.py` (find/get/copy keep serving v1; promote, reject, version numbering; survives rebuild); app approve/409 path in `test_app.py`. |
+| P4 | Folder and `meta.json` are tied to the id (`store.script_home`); `collection` is a label. Regrouping no longer writes a second mirror, and a meta.json-only leftover from older code is removed on the next mirror write (never a folder that holds script files). `rebuild-index` keeps the newest mirror per id. | `tests/test_review_p3_p4.py` (regroup → rebuild keeps collection, 1 mirror; legacy mirror recovery and cleanup; slug collision safety). |
+
+DB migration: new nullable column `scripts.pending_json` (added automatically by `init_schema`).

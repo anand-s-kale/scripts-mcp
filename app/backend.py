@@ -14,12 +14,13 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from scripts_mcp.config import Config
 from scripts_mcp.curator.group import ensure_taxonomy, save_taxonomy
 from scripts_mcp.curator.run import accept_proposal, list_proposals, reject_proposal
 from scripts_mcp.db import connect, fetch_script_meta, init_schema, row_to_script_meta
-from scripts_mcp.ingest import save_script
+from scripts_mcp.ingest import promote_pending_version, reject_pending_version, save_script
 from scripts_mcp.models import SCRIPT_EXTENSIONS, TrustState
 from scripts_mcp.search import find_scripts
 from scripts_mcp.store import list_collections, safe_child, set_script_trust
@@ -43,13 +44,27 @@ class TaxonomyBody(BaseModel):
     collections: list[str]
 
 
-def create_app(config: Config | None = None, token: str | None = None) -> FastAPI:
-    """Build the FastAPI application bound to the given Config and launch token."""
+DEFAULT_ALLOWED_HOSTS: tuple[str, ...] = ("127.0.0.1", "localhost")
+
+
+def create_app(
+    config: Config | None = None,
+    token: str | None = None,
+    *,
+    allowed_hosts: tuple[str, ...] | list[str] = DEFAULT_ALLOWED_HOSTS,
+) -> FastAPI:
+    """Build the FastAPI application bound to the given Config and launch token.
+
+    Requests whose Host header is not in ``allowed_hosts`` are rejected (blocks DNS
+    rebinding). The token is never embedded in served HTML: the launcher passes it in
+    the URL fragment (``#token=...``), which browsers never send to the server.
+    """
     cfg = config or Config()
     cfg.ensure_dirs()
     launch_token = token or secrets.token_urlsafe(32)
 
     app = FastAPI(title="ScriptsMCP Desktop", docs_url=None, redoc_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
 
     def _require_token(
         x_scripts_token: str | None = Header(default=None, alias="X-Scripts-Token"),
@@ -65,8 +80,7 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        html = html.replace("__SCRIPTS_TOKEN__", launch_token)
-        return HTMLResponse(content=html)
+        return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -189,13 +203,50 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
                 (meta.id,),
             ).fetchall()
             events = [dict(r) for r in ev_rows]
+
+            pending_diff = ""
+            if meta.pending is not None:
+                cur = next((v for v in meta.versions if v.ver == meta.current_ver), None)
+                pend = next((v for v in meta.versions if v.ver == meta.pending.ver), None)
+                if cur and pend and Path(cur.path).is_file() and Path(pend.path).is_file():
+                    pending_diff = "".join(
+                        difflib.unified_diff(
+                            Path(cur.path).read_text(encoding="utf-8").splitlines(keepends=True),
+                            Path(pend.path).read_text(encoding="utf-8").splitlines(keepends=True),
+                            fromfile=f"v{cur.ver} (current)",
+                            tofile=f"v{pend.ver} (pending)",
+                        )
+                    )
             return {
                 "meta": meta.model_dump(),
                 "code": code,
                 "active_version": target_ver,
                 "diff": diff_text,
+                "pending_diff": pending_diff,
                 "events": events,
             }
+        finally:
+            conn.close()
+
+    @app.post(
+        "/api/scripts/{collection}/{slug}/pending/{action}",
+        dependencies=[Depends(_require_token)],
+    )
+    def api_pending_version(collection: str, slug: str, action: str) -> dict[str, Any]:
+        if action not in ("approve", "reject"):
+            raise HTTPException(status_code=400, detail="action must be approve or reject")
+        conn = _open_db()
+        try:
+            sid = f"{collection}/{slug}"
+            if action == "approve":
+                meta = promote_pending_version(conn, cfg, sid)
+            else:
+                meta = reject_pending_version(conn, cfg, sid)
+            return {"ok": True, "id": meta.id, "current_ver": meta.current_ver}
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         finally:
             conn.close()
 
