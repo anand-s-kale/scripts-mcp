@@ -5,6 +5,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
+
+SearchMode = Literal["agent", "bm25", "vector", "hybrid", "hybrid+rerank"]
+CuratorBackend = Literal["auto", "claude", "agy", "codex", "gemini", "ollama", "none"]
 
 TRUST_MULTIPLIER: dict[str, float] = {
     "trusted": 1.0,
@@ -85,6 +89,18 @@ class Config:
     )
     ollama_host: str = field(
         default_factory=lambda: os.environ.get("SCRIPTS_MCP_OLLAMA_HOST", "http://localhost:11434")
+    )
+    search_mode: str = field(
+        default_factory=lambda: os.environ.get("SCRIPTS_MCP_SEARCH_MODE", "agent")
+    )
+    curator_backend: str = field(
+        default_factory=lambda: os.environ.get("SCRIPTS_MCP_CURATOR_BACKEND", "auto")
+    )
+    curator_agent_cmd: str | None = field(
+        default_factory=lambda: os.environ.get("SCRIPTS_MCP_CURATOR_CMD") or None
+    )
+    catalog_fallback_limit: int = field(
+        default_factory=lambda: int(os.environ.get("SCRIPTS_MCP_CATALOG_LIMIT", "30"))
     )
     models_dir_override: Path | None = None
 

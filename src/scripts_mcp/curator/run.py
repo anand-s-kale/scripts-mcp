@@ -18,7 +18,7 @@ from scripts_mcp.curator.generalise import (
     write_smoke_tests,
 )
 from scripts_mcp.curator.group import ensure_taxonomy, group_uncategorised, save_taxonomy
-from scripts_mcp.curator.llm import CuratorLLM
+from scripts_mcp.curator.llm import CuratorLLM, create_curator_llm
 from scripts_mcp.db import connect, fetch_script_meta, init_schema, upsert_script
 from scripts_mcp.ingest import save_script
 from scripts_mcp.models import utc_now_iso
@@ -109,6 +109,7 @@ def run_curator(
     step: str | None = None,
     dry_run: bool = False,
     llm: CuratorLLM | None = None,
+    backend: str | None = None,
 ) -> dict[str, Any]:
     """Run all curator steps (or a single named step) under a lock file."""
     config.ensure_dirs()
@@ -124,7 +125,12 @@ def run_curator(
     conn = connect(config.db_path)
     try:
         init_schema(conn, embed_model=config.embed_model, embed_dims=config.embed_dims)
-        active_llm = llm or CuratorLLM(model=config.ollama_model, host=config.ollama_host)
+        if llm is not None:
+            active_llm: CuratorLLM | None = llm
+            resolved_backend = "custom"
+        else:
+            active_llm, resolved_backend = create_curator_llm(config, backend=backend)
+        summary["backend"] = resolved_backend
 
         def _want(name: str) -> bool:
             return step is None or step == name

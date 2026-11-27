@@ -151,11 +151,22 @@ class SearchHit(BaseModel):
     lines: int
 
 
+class CatalogEntry(BaseModel):
+    """Ultra-compact script entry for agent-side semantic matching when BM25 misses."""
+
+    id: str
+    language: str
+    title: str
+    tags: list[str] = Field(default_factory=list)
+
+
 class FindResponse(BaseModel):
     """MCP response payload for find_script."""
 
     hits: list[SearchHit]
     hint: str
+    catalog: list[CatalogEntry] = Field(default_factory=list)
+    mode: str = "agent"
 
 
 class CopyResponse(BaseModel):

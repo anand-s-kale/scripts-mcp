@@ -20,7 +20,7 @@ from scripts_mcp.config import (
     Config,
 )
 from scripts_mcp.curator.llm import CuratorLLM
-from scripts_mcp.db import deserialize_f32, fetch_script_meta
+from scripts_mcp.db import deserialize_f32, fetch_script_meta, has_vec_table
 from scripts_mcp.dedupe import build_minhash, cosine_similarity
 from scripts_mcp.ingest import save_script
 from scripts_mcp.models import Language, slugify, utc_now_iso
@@ -101,15 +101,17 @@ def find_duplicate_groups(
                 num_perm=MINHASH_NUM_PERM,
             )
 
-    vec_rows = conn.execute(
-        """
-        SELECT c.script_id, v.embedding
-        FROM chunks c
-        JOIN chunks_vec v ON v.chunk_id = c.chunk_id
-        WHERE c.kind = 'summary'
-        """
-    ).fetchall()
-    vecs = {str(vr["script_id"]): deserialize_f32(bytes(vr["embedding"])) for vr in vec_rows}
+    vecs: dict[str, list[float]] = {}
+    if has_vec_table(conn):
+        vec_rows = conn.execute(
+            """
+            SELECT c.script_id, v.embedding
+            FROM chunks c
+            JOIN chunks_vec v ON v.chunk_id = c.chunk_id
+            WHERE c.kind = 'summary'
+            """
+        ).fetchall()
+        vecs = {str(vr["script_id"]): deserialize_f32(bytes(vr["embedding"])) for vr in vec_rows}
 
     uf = UnionFind(ids)
     for i in range(len(ids)):

@@ -22,31 +22,31 @@ Instead of regenerating 150-line throwaway scripts from scratch, the agent gets 
                             │                                        │
                             ▼                                        ▼
         ┌───────────────────────────────────────────────────────────────────────────┐
-        │  core library (`scripts_mcp`)                                             │
-        │  store · ingest · tree-sitter chunk · fastembed · hybrid search + rerank  │
-        │  secrets scan · MinHash/cosine dedupe · events                            │
+        │  core library (`scripts_mcp`) — zero local ML models required             │
+        │  store · ingest · tree-sitter chunk · FTS5 + agent catalog fallback       │
+        │  secrets scan · MinHash dedupe · optional fastembed/sqlite-vec            │
         └──────────┬───────────────────────────────────────────────────┬────────────┘
                    ▼                                                   ▼
    ~/.scripts-mcp/library/...  (versioned files)           ~/.scripts-mcp/index.db
                    ▲                                                   ▲
-                   └────────────── nightly curator (Task Scheduler) ───┘
-                                   Ollama local model + FastAPI/pywebview UI
+                   └────────────── agent-first curator ────────────────┘
+                                   Claude / Antigravity / Codex / Gemini (or opt-in Ollama)
 ```
 
 ---
 
 ## Key Features
 
-- **6 Compact MCP Tools (`scripts`):** `find_script`, `get_script`, `copy_script`, `save_script`, `report`, and `list_collections`. Replies are compact JSON with **no code by default** (`copy_script` copies files on disk).
-- **Local Hybrid Search & Reranking:**
-  - SQLite **FTS5 BM25** + **`sqlite-vec`** (`BAAI/bge-small-en-v1.5`, 384d via `fastembed` ONNX) fused with **Reciprocal Rank Fusion (RRF, k=60)**.
-  - Cross-encoder reranking (`Xenova/ms-marco-MiniLM-L-6-v2`) with **sigmoid score normalization** before `MIN_SCORE` thresholding and trust boosts (`trusted` ×1.0, `inbox` ×0.7).
+- **8 Compact MCP Tools (`scripts`):** `find_script`, `get_script`, `copy_script`, `save_script`, `report`, `list_collections`, plus `curate_pending` and `apply_curation` for Agent-First curation. Replies are compact JSON with **no code by default** (`copy_script` copies files on disk).
+- **Agent-First Search (Zero Local ML Models by Default):**
+  - Core install runs on **Tree-sitter AST chunking + SQLite FTS5 BM25 + agent-supplied `synthetic_query` chunks** with a **compact `catalog` fallback** when BM25 misses, so the connected AI agent uses its own intelligence instead of downloading local ONNX/LLM models.
+  - Optional `[local-embeddings]` extra adds `sqlite-vec` (`BAAI/bge-small-en-v1.5`) + RRF (`k=60`) + `fastembed` cross-encoder reranking (`Xenova/ms-marco-MiniLM-L-6-v2`).
 - **AST Code Chunking:** `tree-sitter-language-pack` extracts top-level functions/classes across Python, JavaScript, TypeScript, Bash, and PowerShell, with a 60-line / 10-overlap sliding-window fallback.
 - **Secret Scanning & Deduplication:** Every save is scanned in-memory (`detect-secrets` + explicit regexes); scripts with secrets are rejected. Deduplication combines normalized SHA-256, MinHash/LSH (128 permutations, 0.8 threshold), and summary cosine similarity (0.92).
 - **Trust Gating & Versioning:** New scripts enter as `inbox`, promote to `trusted` on `report(worked=True)`, and flip to `broken` after 3 consecutive failures. Updates create immutable `v1/`, `v2/` snapshots with `meta.json` mirrors.
 - **Claude Code Hooks:** Import-light `pre-write`, `searched`, `track-file`, and `capture` hooks (`SCRIPTS_MCP_HOOKS=off` escape hatch).
-- **Nightly Ollama Curator:** Backs up `index.db`, ingests `inbox/` with secret scanning and MeMo-inspired `synthetic_query` chunk expansion, clusters duplicates via Union-Find, generates sandbox-validated CLI generalisation proposals (`py_compile`, `ruff`, `--help` with 10s timeout), and writes daily reports.
-- **Localhost Desktop App:** `127.0.0.1`-only FastAPI + `pywebview` UI with per-launch `X-Scripts-Token` authentication covering Library, Script Detail & Diffs, Inbox, Proposals, Stats, and Settings/Taxonomy.
+- **Agent-First Curator (with Opt-In Ollama):** Defaults to your existing AI agent quota (`curate_pending`/`apply_curation` MCP tools, `/scripts-curate` skill, or headless `claude` / `agy` / `codex` / `gemini` CLI). Ollama (`--backend ollama`, `[ollama]` extra) remains available for offline nightly runs.
+- **Optional Localhost Desktop App (`[ui]`):** `127.0.0.1`-only FastAPI + `pywebview` UI with per-launch `X-Scripts-Token` authentication covering Library, Script Detail & Diffs, Inbox, Proposals, Stats, and Settings/Taxonomy.
 
 ---
 
@@ -68,17 +68,24 @@ Evaluated with `uv run scripts-mcp eval retrieval --configs all` (`MIN_SCORE=0.0
 Requires **Python 3.11+** and **[uv](https://docs.astral.sh/uv/)**.
 
 ```powershell
-# 1. Install dependencies
+# 1. Core install (zero local ML models, fast & lightweight)
 uv sync
+
+# Optional extras:
+# uv sync --extra local-embeddings   # fastembed + sqlite-vec
+# uv sync --extra ollama             # local Ollama curator client
+# uv sync --extra ui                 # FastAPI + pywebview desktop app
+# uv sync --all-extras               # everything
 
 # 2. Load the 32 starter scripts as trusted
 uv run scripts-mcp ingest tests/fixtures/scripts --trust trusted
 
-# 3. Search from the CLI
+# 3. Search from the CLI (default: agent mode)
 uv run scripts-mcp search "excel report with bold headers"
 
-# 4. Launch the desktop UI
-uv run scripts-mcp ui
+# 4. Curate using your connected agent CLI (or export tasks JSON)
+uv run scripts-mcp curate --dry-run
+uv run scripts-mcp curate --export-tasks -
 ```
 
 ### Register as an MCP Server

@@ -120,7 +120,10 @@ def find_semantic_duplicate(
     exclude_id: str | None = None,
 ) -> str | None:
     """Find a semantic duplicate in the same language via summary chunk cosine similarity."""
-    from scripts_mcp.db import deserialize_f32
+    from scripts_mcp.db import deserialize_f32, has_vec_table
+
+    if not has_vec_table(conn):
+        return None
 
     rows = conn.execute(
         """

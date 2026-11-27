@@ -12,8 +12,8 @@ from pydantic import BaseModel, Field
 from scripts_mcp.config import Config
 from scripts_mcp.curator.group import ensure_taxonomy
 from scripts_mcp.curator.llm import CuratorLLM
-from scripts_mcp.db import serialize_f32
-from scripts_mcp.embed import EmbeddingService
+from scripts_mcp.db import has_vec_table, serialize_f32
+from scripts_mcp.embed import EmbeddingService, has_fastembed
 from scripts_mcp.ingest import save_script
 from scripts_mcp.models import SCRIPT_EXTENSIONS
 from scripts_mcp.secrets import scan_secrets
@@ -80,12 +80,17 @@ def add_synthetic_query_chunk(
     if cur.lastrowid is None:
         return None
     cid = int(cur.lastrowid)
-    svc = embedder or EmbeddingService.for_config(config)
-    vec = svc.embed_texts([text], batch_size=1)[0]
-    conn.execute(
-        "INSERT INTO chunks_vec (chunk_id, embedding) VALUES (?, ?)",
-        (cid, serialize_f32(vec)),
+    use_vec = has_vec_table(conn) and (
+        embedder is not None
+        or (config.search_mode in ("vector", "hybrid", "hybrid+rerank") and has_fastembed())
     )
+    if use_vec:
+        svc = embedder or EmbeddingService.for_config(config)
+        vec = svc.embed_texts([text], batch_size=1)[0]
+        conn.execute(
+            "INSERT INTO chunks_vec (chunk_id, embedding) VALUES (?, ?)",
+            (cid, serialize_f32(vec)),
+        )
     return cid
 
 
@@ -103,7 +108,15 @@ def ingest_inbox(
         return report
 
     taxonomy = ensure_taxonomy(config)
-    svc = embedder or EmbeddingService.for_config(config)
+    svc = embedder or (
+        EmbeddingService.for_config(config)
+        if (
+            config.search_mode in ("vector", "hybrid", "hybrid+rerank")
+            and has_fastembed()
+            and has_vec_table(conn)
+        )
+        else None
+    )
 
     for item_dir in sorted(config.inbox_dir.iterdir()):
         if not item_dir.is_dir() or item_dir.name.startswith("_"):

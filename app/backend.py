@@ -375,6 +375,8 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
     def api_settings() -> dict[str, Any]:
         return {
             "data_dir": str(cfg.data_dir),
+            "search_mode": cfg.search_mode,
+            "curator_backend": cfg.curator_backend,
             "embed_model": cfg.embed_model,
             "embed_dims": cfg.embed_dims,
             "rerank_model": cfg.rerank_model,

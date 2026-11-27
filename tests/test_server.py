@@ -26,9 +26,11 @@ async def test_mcp_server_round_trip_and_token_budget(tmp_path: Path) -> None:
         "save_script",
         "report",
         "list_collections",
+        "curate_pending",
+        "apply_curation",
     }
 
-    # All six docstrings combined must stay well under ~400 tokens (~1,600 chars)
+    # All eight docstrings combined must stay well under ~400 tokens (~1,600 chars)
     total_chars = sum(len(t.description or "") for t in tools)
     assert total_chars < 1400, f"Tool descriptions too long: {total_chars} chars"
 
@@ -85,3 +87,41 @@ async def test_mcp_server_round_trip_and_token_budget(tmp_path: Path) -> None:
 
     cols = json.loads(_extract_text(await mcp.call_tool("list_collections", {})))
     assert cols == [{"collection": "misc", "count": 1}]
+
+    # Agent-first curation tools + synthetic_queries
+    inbox_item = cfg.inbox_dir / "deadbeef9999"
+    inbox_item.mkdir(parents=True)
+    (inbox_item / "script.py").write_text("print('csv merge')\n", encoding="utf-8")
+
+    pending = json.loads(_extract_text(await mcp.call_tool("curate_pending", {"max_items": 5})))
+    assert any(it["item_id"] == "deadbeef9999" for it in pending["inbox"])
+
+    curation_payload = {
+        "inbox": {
+            "deadbeef9999": {
+                "title": "Merge CSV Files",
+                "description": "Combines multiple CSV files into one.",
+                "collection": "csv-data",
+                "synthetic_queries": ["combine tabular csv sheets into single file"],
+                "entities": ["csv"],
+            }
+        }
+    }
+    applied = json.loads(
+        _extract_text(
+            await mcp.call_tool(
+                "apply_curation", {"results_json": json.dumps(curation_payload)}
+            )
+        )
+    )
+    assert applied["ingested"] == ["csv-data/merge-csv-files"]
+
+    syn_hit = json.loads(
+        _extract_text(
+            await mcp.call_tool(
+                "find_script",
+                {"task": "combine tabular csv sheets", "include_inbox": True},
+            )
+        )
+    )
+    assert syn_hit["hits"] and syn_hit["hits"][0]["id"] == "csv-data/merge-csv-files"

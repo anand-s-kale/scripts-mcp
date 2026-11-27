@@ -9,7 +9,10 @@ import struct
 from pathlib import Path
 from typing import Any
 
-import sqlite_vec
+try:
+    import sqlite_vec
+except ImportError:
+    sqlite_vec = None  # type: ignore[assignment]
 
 from scripts_mcp.models import (
     ChunkRecord,
@@ -132,14 +135,27 @@ def deserialize_f32(blob: bytes) -> list[float]:
     return list(struct.unpack(f"{count}f", blob))
 
 
+def has_sqlite_vec() -> bool:
+    """Return True when the optional sqlite-vec extension package is installed."""
+    return sqlite_vec is not None
+
+
+def has_vec_table(conn: sqlite3.Connection) -> bool:
+    """Return True when chunks_vec exists and can be queried on this connection."""
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunks_vec'"
+    ).fetchone()
+    return row is not None
+
+
 def connect(db_path: Path, *, load_vec: bool = True) -> sqlite3.Connection:
-    """Open a SQLite connection with WAL mode, foreign keys, and sqlite-vec."""
+    """Open a SQLite connection with WAL mode, foreign keys, and optional sqlite-vec."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
-    if load_vec:
+    if load_vec and sqlite_vec is not None:
         conn.enable_load_extension(True)
         sqlite_vec.load(conn)
         conn.enable_load_extension(False)
@@ -153,12 +169,17 @@ def init_schema(
     embed_dims: int = 384,
     check_model: bool = False,
 ) -> None:
-    """Create tables, FTS5 triggers, chunks_vec virtual table, and check model meta."""
+    """Create tables, FTS5 triggers, optional chunks_vec virtual table, and check model meta."""
     conn.executescript(SCHEMA_SQL)
-    conn.execute(
-        f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec "
-        f"USING vec0(chunk_id INTEGER PRIMARY KEY, embedding FLOAT[{embed_dims}])"
-    )
+    if sqlite_vec is not None:
+        try:
+            conn.execute(
+                f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec "
+                f"USING vec0(chunk_id INTEGER PRIMARY KEY, embedding FLOAT[{embed_dims}])"
+            )
+        except sqlite3.OperationalError:
+            # Connection opened with load_vec=False
+            pass
     set_meta(conn, "schema_version", SCHEMA_VERSION)
 
     if embed_model is not None:
@@ -177,12 +198,16 @@ def init_schema(
 
 
 def recreate_vec_table(conn: sqlite3.Connection, embed_model: str, embed_dims: int) -> None:
-    """Drop and recreate chunks_vec for a new embedding model/dimension."""
-    conn.execute("DROP TABLE IF EXISTS chunks_vec")
-    conn.execute(
-        f"CREATE VIRTUAL TABLE chunks_vec "
-        f"USING vec0(chunk_id INTEGER PRIMARY KEY, embedding FLOAT[{embed_dims}])"
-    )
+    """Drop and recreate chunks_vec for a new embedding model/dim when sqlite-vec is loaded."""
+    if sqlite_vec is not None:
+        try:
+            conn.execute("DROP TABLE IF EXISTS chunks_vec")
+            conn.execute(
+                f"CREATE VIRTUAL TABLE chunks_vec "
+                f"USING vec0(chunk_id INTEGER PRIMARY KEY, embedding FLOAT[{embed_dims}])"
+            )
+        except sqlite3.OperationalError:
+            pass
     set_meta(conn, "embed_model", embed_model)
     set_meta(conn, "dims", str(embed_dims))
     conn.commit()
@@ -304,12 +329,14 @@ def replace_chunks(
     chunks: list[ChunkRecord],
     vectors: list[list[float]] | None = None,
 ) -> list[int]:
-    """Delete existing chunks (+ vectors) for script_id and insert new ones."""
-    old_rows = conn.execute(
-        "SELECT chunk_id FROM chunks WHERE script_id = ?", (script_id,)
-    ).fetchall()
-    for row in old_rows:
-        conn.execute("DELETE FROM chunks_vec WHERE chunk_id = ?", (int(row["chunk_id"]),))
+    """Delete existing chunks (+ optional vectors) for script_id and insert new ones."""
+    vec_enabled = has_vec_table(conn)
+    if vec_enabled:
+        old_rows = conn.execute(
+            "SELECT chunk_id FROM chunks WHERE script_id = ?", (script_id,)
+        ).fetchall()
+        for row in old_rows:
+            conn.execute("DELETE FROM chunks_vec WHERE chunk_id = ?", (int(row["chunk_id"]),))
 
     conn.execute("DELETE FROM chunks WHERE script_id = ?", (script_id,))
     ids: list[int] = []
@@ -324,7 +351,7 @@ def replace_chunks(
         if cur.lastrowid is not None:
             cid = int(cur.lastrowid)
             ids.append(cid)
-            if vectors is not None and idx < len(vectors):
+            if vec_enabled and vectors is not None and idx < len(vectors):
                 conn.execute(
                     "INSERT INTO chunks_vec(chunk_id, embedding) VALUES (?, ?)",
                     (cid, serialize_f32(vectors[idx])),

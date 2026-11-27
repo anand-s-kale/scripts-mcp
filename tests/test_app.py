@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+import pytest
 
-from app.backend import create_app
-from scripts_mcp.config import Config
-from scripts_mcp.db import connect, init_schema
-from scripts_mcp.ingest import save_script
+fastapi = pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.backend import create_app  # noqa: E402
+from scripts_mcp.config import Config  # noqa: E402
+from scripts_mcp.db import connect, init_schema  # noqa: E402
+from scripts_mcp.ingest import save_script  # noqa: E402
 
 
 def test_desktop_app_auth_and_all_six_screens(tmp_path: Path) -> None:

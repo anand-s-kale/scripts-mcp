@@ -10,8 +10,8 @@ from datetime import date
 from pathlib import Path
 
 from scripts_mcp.config import Config
-from scripts_mcp.db import connect, init_schema
-from scripts_mcp.embed import EmbeddingService
+from scripts_mcp.db import connect, has_sqlite_vec, init_schema
+from scripts_mcp.embed import EmbeddingService, has_fastembed
 from scripts_mcp.ingest import ingest_folder
 from scripts_mcp.search import SearchMode, find_scripts
 
@@ -86,12 +86,17 @@ def evaluate_config(
             rerank_model=rerank_model,
             query_prefix=query_prefix,
             min_score=min_score,
+            search_mode=mode,
             models_dir_override=Path.home() / ".scripts-mcp" / "models",
         )
         cfg.ensure_dirs()
         conn = connect(cfg.db_path)
         init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
-        svc = EmbeddingService.for_config(cfg)
+        svc = (
+            EmbeddingService.for_config(cfg)
+            if mode in ("vector", "hybrid", "hybrid+rerank") and has_fastembed()
+            else None
+        )
 
         ingest_folder(
             conn,
@@ -197,16 +202,22 @@ def run_retrieval_eval(
     queries = load_eval_queries(jsonl_path)
 
     matrix: list[tuple[str, SearchMode, str]] = [
+        ("agent", "agent", ""),
         ("bm25", "bm25", ""),
-        ("vector", "vector", ""),
-        ("hybrid", "hybrid", ""),
-        ("hybrid+rerank", "hybrid+rerank", ""),
-        (
-            "hybrid+rerank+prefix",
-            "hybrid+rerank",
-            "Represent this sentence for searching relevant passages: ",
-        ),
     ]
+    if has_fastembed() and has_sqlite_vec():
+        matrix.extend(
+            [
+                ("vector", "vector", ""),
+                ("hybrid", "hybrid", ""),
+                ("hybrid+rerank", "hybrid+rerank", ""),
+                (
+                    "hybrid+rerank+prefix",
+                    "hybrid+rerank",
+                    "Represent this sentence for searching relevant passages: ",
+                ),
+            ]
+        )
     if configs != "all":
         wanted = {c.strip() for c in configs.split(",") if c.strip()}
         matrix = [m for m in matrix if m[0] in wanted]

@@ -51,14 +51,14 @@ Output tokens are the expensive ones (about 5× input). The whole design is buil
 |---|---|---|
 | D1 | **Python 3.11+**, managed with **uv** | Matches the Advanced Python track. uv 0.8 and Python 3.11 are already installed. |
 | D2 | Library lives in `%USERPROFILE%\.scripts-mcp\`, **not** in this OneDrive folder | OneDrive sync locks and duplicates SQLite files and breaks them. The code lives in this repo; the data does not. |
-| D3 | **One SQLite file** (`index.db`) holds metadata, the FTS5 keyword index and the vector index (`sqlite-vec`) | No extra database server. One file to back up. |
-| D4 | Embeddings and reranking run **locally** with `fastembed` (ONNX, CPU, no PyTorch) | Free, offline, fast enough on a laptop. |
-| D5 | Hybrid search fused with **Reciprocal Rank Fusion (RRF, k=60)**, then a **cross-encoder reranker** | Keyword catches exact names (`openpyxl`), vectors catch meaning, the reranker picks the best few. |
+| D3 | **One SQLite file** (`index.db`) holds metadata and the FTS5 keyword index; `sqlite-vec` vector index is **optional** (`[local-embeddings]`) | No extra database server. One file to back up, and zero native vector extension required in core mode. |
+| D4 | **Agent-First intelligence (Graphify pattern)** by default: zero local ML/ONNX models required; `fastembed` is an optional extra (`[local-embeddings]`) | Any laptop or VM can run `scripts-mcp` with zero model downloads; the connected AI agent provides semantic reasoning via its own quota. |
+| D5 | Default **`agent` search mode**: Tree-sitter AST + FTS5 BM25 + agent `synthetic_query` chunks + compact `catalog` fallback. Optional `hybrid+rerank` (RRF k=60 + cross-encoder) when `[local-embeddings]` is installed | Keyword + synthetic phrasings catch exact & paraphrased matches; when BM25 misses, the compact catalog lets the connected agent pick the best script using its own intelligence. |
 | D6 | MCP replies are **compact JSON with no code by default** | This is where the token savings come from. |
 | D7 | New scripts enter as `inbox` (untrusted). They become `trusted` only after a `report(worked=true)` or your approval | Never suggest a broken or unsafe script with confidence. |
 | D8 | Every save is **secret-scanned**. Scripts with secrets are rejected | Agent scripts often hard-code API keys. |
 | D9 | Scripts are **versioned**, never overwritten. The curator writes **proposals**, never edits trusted scripts in place | Nothing that worked is lost. |
-| D10 | Curator uses **Ollama + a small quantised model** | Nightly work costs no Claude/Gemini quota. Ollama is **not installed yet**. |
+| D10 | Curator defaults to **Agent-First** (connected agent via `curate_pending`/`apply_curation` MCP tools + skill, or headless CLI agents `claude` / `agy` / `codex` / `gemini` using existing quota). **Ollama** is opt-in (`--backend ollama`, `[ollama]` extra) | Uses existing agent subscriptions for intelligence instead of requiring a 6 GB local LLM; Ollama remains available for offline/air-gapped nightly runs. |
 
 ---
 
@@ -99,16 +99,16 @@ Output tokens are the expensive ones (about 5× input). The whole design is buil
 | MCP server | `mcp` (official Python SDK) | `from mcp.server.fastmcp import FastMCP` |
 | CLI | `typer` | `scripts-mcp serve / ingest / search / curate / eval / hook` |
 | Data models | `pydantic` v2 | All tool inputs and outputs |
-| Vector index | `sqlite-vec` | `import sqlite_vec; sqlite_vec.load(conn)`; `vec0` virtual table |
-| Keyword index | SQLite **FTS5** (built in) | `bm25()` ranking |
-| Embeddings | `fastembed` → `TextEmbedding` | Default `BAAI/bge-small-en-v1.5` (384 dims). Try `jinaai/jina-embeddings-v2-base-code` in the eval phase |
-| Reranker | `fastembed` → `TextCrossEncoder` | Default `Xenova/ms-marco-MiniLM-L-6-v2`; try `BAAI/bge-reranker-base`. Check names with `TextCrossEncoder.list_supported_models()` |
+| Vector index (optional `[local-embeddings]`) | `sqlite-vec` | `import sqlite_vec; sqlite_vec.load(conn)`; `vec0` virtual table (optional) |
+| Keyword index | SQLite **FTS5** (built in) | `bm25()` ranking (always enabled) |
+| Embeddings (optional `[local-embeddings]`) | `fastembed` → `TextEmbedding` | Optional `BAAI/bge-small-en-v1.5` (384 dims) for `vector`/`hybrid` modes |
+| Reranker (optional `[local-embeddings]`) | `fastembed` → `TextCrossEncoder` | Optional `Xenova/ms-marco-MiniLM-L-6-v2` for `hybrid+rerank` |
 | Code chunking | `tree-sitter-language-pack` | `get_parser("python")` etc. Fallback: line windows |
 | Near-duplicates | `datasketch` | MinHash + LSH |
 | Secret scan | `detect-secrets` | Plus a few regexes (see §9) |
-| Local LLM | `ollama` (Python client) + Ollama app | Phase 4 only |
-| Dev | `pytest`, `pytest-asyncio`, `ruff`, `mypy` | |
-| Desktop app (Phase 5) | `fastapi`, `uvicorn`, `pywebview` | Python-only Windows app |
+| Curator LLM | Connected AI agent (MCP / `claude` / `agy` / `codex` / `gemini`) or optional `ollama` (`[ollama]`) | Agent-First by default; Ollama opt-in |
+| Dev | `pytest`, `pytest-asyncio`, `ruff`, `mypy`, `httpx` | |
+| Desktop app (optional `[ui]`, Phase 5) | `fastapi`, `uvicorn`, `pywebview` | Python-only Windows app |
 
 Before Phase 2, write a 20-line spike script that checks `sqlite-vec` loads on this Windows Python (`conn.enable_load_extension(True)` must be allowed). If it fails, switch the vector index to **LanceDB** and record that as decision D3b in this file.
 
@@ -291,7 +291,9 @@ copy_script(id: str, dest_dir: str, filename: str | None = None, overwrite: bool
 save_script(path: str, title: str, description: str, language: str | None = None,
             collection: str | None = None, usage: str | None = None,
             params: list[str] | None = None, task: str | None = None,
-            based_on: str | None = None) -> {"id": "...", "status": "inbox" | "new_version" | "duplicate" | "rejected", "reason": "..."}
+            based_on: str | None = None,
+            synthetic_queries: list[str] | None = None,
+            entities: list[str] | None = None) -> {"id": "...", "status": "inbox" | "new_version" | "duplicate" | "rejected", "reason": "..."}
 ```
 Pipeline (`ingest.py`), in this order:
 1. Read the file. Reject if > 2,000 lines or binary.
@@ -312,6 +314,13 @@ Updates `successes`/`failures`/`last_success`. An `inbox` script becomes `truste
 ```
 list_collections() -> [{"collection":"excel","count":12}, ...]
 ```
+
+### 8.7 `curate_pending` & `apply_curation` (Agent-First Curation)
+```
+curate_pending(max_items: int = 10) -> {taxonomy, inbox, uncategorised, generalise, rejected_inbox}
+apply_curation(results_json: str, dry_run: bool = False) -> {ingested, grouped, proposed_collections, generalise, errors}
+```
+Allows the connected AI agent (Claude Code, Antigravity, Codex) to curate pending inbox scripts, assign collections, generate `synthetic_queries` + `entities`, and propose safe CLI generalisations using its own quota (Graphify pattern), without needing Ollama or local LLMs.
 
 ### Tool descriptions (these text strings matter, they are what the agent reads)
 Write each tool's docstring so a model knows **when** to call it. Example for `find_script`:
@@ -356,12 +365,16 @@ Embedding:
 - Batch embed during ingest (batch 32).
 
 Search (`search.py`):
-1. BM25 top 30 from `chunks_fts` (escape FTS5 special characters in the query!).
-2. Vector top 30 from `chunks_vec` (`WHERE embedding MATCH ? AND k = 30`).
-3. **RRF** per chunk: `score = Σ 1/(60 + rank)`; then roll up to scripts (max over chunks).
-4. Take top 6 scripts (`RERANK_CANDIDATES = 6`, tuned in Phase 3 for `< 400 ms` CPU p95). Rerank `(query, summary_chunk_text)` with the cross-encoder.
-5. Apply filters (language, collection, trust) and boosts; cut by `MIN_SCORE = 0.08` (tuned in Phase 3 on sigmoid-normalized `ms-marco-MiniLM-L-6-v2` logits); return `top_k`.
-6. Target latency: **p95 < 400 ms** on 1,000 scripts after models are warm.
+- **Default `agent` mode** (zero local ML models):
+  1. BM25 top 30 from `chunks_fts` (across `summary`, AST `function`/`class`/`window`, and `synthetic_query` chunks; escape FTS5 special characters).
+  2. Normalize BM25 ranks + apply `TRUST_MULTIPLIER`, `SUCCESS_BOOST`, `RECENCY_BOOST`, return up to `top_k` hits.
+  3. **Catalog fallback**: if `len(hits) < top_k`, attach up to `config.catalog_fallback_limit` (default 30) compact `CatalogEntry(id, language, title, tags)` rows so the connected AI agent can semantically match using its own intelligence.
+- **Optional `hybrid+rerank` mode** (requires `[local-embeddings]`):
+  1. BM25 top 30 + Vector top 30 from `chunks_vec` (`WHERE embedding MATCH ? AND k = 30`).
+  2. **RRF** per chunk: `score = Σ 1/(60 + rank)`; then roll up to scripts (max over chunks).
+  3. Take top 6 scripts (`RERANK_CANDIDATES = 6`, tuned in Phase 3 for `< 400 ms` CPU p95). Rerank `(query, summary_chunk_text)` with the cross-encoder.
+  4. Apply filters (language, collection, trust) and boosts; cut by `MIN_SCORE = 0.08` (tuned in Phase 3 on sigmoid-normalized `ms-marco-MiniLM-L-6-v2` logits); return `top_k`.
+  5. Target latency: **p95 < 400 ms** on 1,000 scripts after models are warm.
 
 ---
 
@@ -449,9 +462,9 @@ Escape hatch: environment variable `SCRIPTS_MCP_HOOKS=off` disables all hooks.
 
 ## 13. Curator (Phase 4): the "nightly clean-up"
 
-Runs `scripts-mcp curate` from **Windows Task Scheduler** every night at 02:00 (only when on AC power; skip if a run is already in progress, lock file in `state\`).
+Runs `scripts-mcp curate` from **Windows Task Scheduler** (or interactively via the `/scripts-curate` skill + `curate_pending`/`apply_curation` MCP tools).
 
-Uses **Ollama** with a small quantised coder model. Start with `qwen2.5-coder:7b` (Q4, needs ~6 GB RAM/VRAM). If the machine is slow, use `qwen2.5-coder:3b`. The model name lives in `config.py`. All prompts ask for **JSON output** and are validated with pydantic. On invalid JSON: retry once, then skip and log.
+By default (`--backend auto`), the curator uses an available **AI agent CLI** (`claude` → `agy` → `codex` → `gemini`) so it runs on your existing agent quota without a 6 GB local LLM. **Ollama** (`qwen2.5-coder:7b` / `3b`) remains available as an opt-in backend (`--backend ollama`, requires `[ollama]` extra). All prompts ask for **JSON output** and are validated with pydantic. On invalid JSON: retry once, then skip and log.
 
 Steps, in order (each one is a separate function, can run alone with `--step`):
 
