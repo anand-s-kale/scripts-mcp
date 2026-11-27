@@ -9,3 +9,5 @@
   - `uv run ruff check`
   - `uv run mypy src`
   - `uv run pytest`
+  - `uv run --all-extras mypy src app`
+  - `uv run --all-extras pytest`

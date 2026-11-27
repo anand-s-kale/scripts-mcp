@@ -79,10 +79,11 @@ def test_hook_fail_open_and_env_disable(tmp_path: Path) -> None:
     assert proc.returncode == 0
 
     # Escape hatch SCRIPTS_MCP_HOOKS=off
+    exe_name = "scripts-mcp.exe" if sys.platform == "win32" else "scripts-mcp"
     env = {"SCRIPTS_MCP_HOOKS": "off", "SCRIPTS_MCP_HOME": str(tmp_path / ".scripts-mcp")}
     proc2 = subprocess.run(
         [
-            str(Path(sys.executable).parent / "scripts-mcp.exe"),
+            str(Path(sys.executable).parent / exe_name),
             "hook",
             "pre-write",
         ],

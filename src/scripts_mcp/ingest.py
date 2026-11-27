@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from scripts_mcp.chunking import chunk_script
+from scripts_mcp.chunking import build_all_chunks
 from scripts_mcp.config import (
     MINHASH_LSH_THRESHOLD,
     MINHASH_NUM_PERM,
@@ -20,6 +20,7 @@ from scripts_mcp.config import (
 from scripts_mcp.db import (
     connect,
     fetch_script_meta,
+    has_vec_table,
     init_schema,
     insert_version,
     log_event,
@@ -32,7 +33,7 @@ from scripts_mcp.dedupe import (
     find_near_duplicate,
     find_semantic_duplicate,
 )
-from scripts_mcp.embed import EmbeddingService
+from scripts_mcp.embed import EmbeddingService, has_fastembed
 from scripts_mcp.models import (
     DepSpec,
     Language,
@@ -131,6 +132,25 @@ def _is_binary(raw: bytes) -> bool:
     return False
 
 
+def _resolve_embedder(
+    conn: sqlite3.Connection,
+    config: Config,
+    embedder: EmbeddingService | None,
+    embed_vectors: bool | None,
+) -> EmbeddingService | None:
+    if not has_vec_table(conn):
+        return None
+    if embedder is not None:
+        return embedder
+    if embed_vectors is False:
+        return None
+    if embed_vectors is True:
+        return EmbeddingService.for_config(config) if has_fastembed() else None
+    if config.search_mode in ("vector", "hybrid", "hybrid+rerank") and has_fastembed():
+        return EmbeddingService.for_config(config)
+    return None
+
+
 def save_script(
     conn: sqlite3.Connection,
     config: Config,
@@ -147,8 +167,10 @@ def save_script(
     trust: str = "inbox",
     source: str | None = None,
     slug_override: str | None = None,
+    synthetic_queries: list[str] | None = None,
+    entities: list[str] | None = None,
     embedder: EmbeddingService | None = None,
-    embed_vectors: bool = True,
+    embed_vectors: bool | None = None,
 ) -> SaveResponse:
     """Ingest a script file into the library, scanning secrets, chunking, and embedding."""
     src_path = Path(path).expanduser().resolve()
@@ -196,7 +218,7 @@ def save_script(
     now = utc_now_iso()
     clean_desc = description.strip()[:300]
     ext = language_extension(lang)
-    svc = embedder or (EmbeddingService.for_config(config) if embed_vectors else None)
+    svc = _resolve_embedder(conn, config, embedder, embed_vectors)
 
     if based_on:
         parent_meta = fetch_script_meta(conn, based_on)
@@ -229,12 +251,16 @@ def save_script(
         parent_meta.deps = deps
         if tags:
             parent_meta.tags = tags
+        if synthetic_queries is not None:
+            parent_meta.synthetic_queries = [q.strip() for q in synthetic_queries if q.strip()]
+        if entities is not None:
+            parent_meta.entities = [e.strip() for e in entities if e.strip()]
         parent_meta.updated_at = now
         parent_meta.versions.append(ver_obj)
 
         upsert_script(conn, parent_meta)
         insert_version(conn, ver_obj)
-        chunks = chunk_script(parent_meta, content)
+        chunks = build_all_chunks(parent_meta, content)
         vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
         replace_chunks(conn, parent_meta.id, chunks, vectors=vectors)
         write_meta_mirror(config, parent_meta)
@@ -287,10 +313,12 @@ def save_script(
         source=source or config.agent,
         created_at=now,
         updated_at=now,
+        synthetic_queries=[q.strip() for q in (synthetic_queries or []) if q.strip()],
+        entities=[e.strip() for e in (entities or []) if e.strip()],
         versions=[ver_obj],
     )
 
-    chunks = chunk_script(meta, content)
+    chunks = build_all_chunks(meta, content)
     vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
 
     near_match = find_near_duplicate(
@@ -354,7 +382,7 @@ def ingest_folder(
     trust: str = "inbox",
     source: str = "ingest-cli",
     embedder: EmbeddingService | None = None,
-    embed_vectors: bool = True,
+    embed_vectors: bool | None = None,
 ) -> list[SaveResponse]:
     """Bulk-ingest scripts from a folder, using manifest.json if present."""
     results: list[SaveResponse] = []
@@ -414,9 +442,10 @@ def reindex_library(
     *,
     embedder: EmbeddingService | None = None,
 ) -> int:
-    """Re-chunk and re-embed all current script versions with the configured model."""
-    svc = embedder or EmbeddingService.for_config(config)
-    recreate_vec_table(conn, config.embed_model, config.embed_dims)
+    """Re-chunk and re-index (FTS5 + optional vectors) all current script versions."""
+    svc = _resolve_embedder(conn, config, embedder, embed_vectors=None)
+    if svc is not None:
+        recreate_vec_table(conn, config.embed_model, config.embed_dims)
 
     rows = conn.execute(
         """
@@ -434,8 +463,8 @@ def reindex_library(
         if ver_obj is None or not Path(ver_obj.path).is_file():
             continue
         content = Path(ver_obj.path).read_text(encoding="utf-8", errors="replace")
-        chunks = chunk_script(meta, content)
-        vectors = svc.embed_texts([c.text for c in chunks], batch_size=32)
+        chunks = build_all_chunks(meta, content)
+        vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
         replace_chunks(conn, meta.id, chunks, vectors=vectors)
         count += 1
     conn.commit()
@@ -459,7 +488,7 @@ def rebuild_index_from_disk(
     conn = connect(config.db_path)
     try:
         init_schema(conn, embed_model=config.embed_model, embed_dims=config.embed_dims)
-        svc = embedder or EmbeddingService.for_config(config)
+        svc = _resolve_embedder(conn, config, embedder, embed_vectors=None)
         count = 0
         for meta_file in sorted(config.library_dir.glob("*/*/meta.json")):
             meta = ScriptMeta.model_validate_json(meta_file.read_text(encoding="utf-8"))
@@ -469,8 +498,8 @@ def rebuild_index_from_disk(
             cur_ver = next((v for v in meta.versions if v.ver == meta.current_ver), None)
             if cur_ver is not None and Path(cur_ver.path).is_file():
                 content = Path(cur_ver.path).read_text(encoding="utf-8", errors="replace")
-                chunks = chunk_script(meta, content)
-                vectors = svc.embed_texts([c.text for c in chunks], batch_size=32)
+                chunks = build_all_chunks(meta, content)
+                vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
                 replace_chunks(conn, meta.id, chunks, vectors=vectors)
             count += 1
         conn.commit()

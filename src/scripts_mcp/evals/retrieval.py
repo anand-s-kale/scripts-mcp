@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
 from dataclasses import dataclass
@@ -10,8 +11,8 @@ from datetime import date
 from pathlib import Path
 
 from scripts_mcp.config import Config
-from scripts_mcp.db import connect, init_schema
-from scripts_mcp.embed import EmbeddingService
+from scripts_mcp.db import connect, has_sqlite_vec, init_schema
+from scripts_mcp.embed import EmbeddingService, has_fastembed
 from scripts_mcp.ingest import ingest_folder
 from scripts_mcp.search import SearchMode, find_scripts
 
@@ -76,22 +77,35 @@ def evaluate_config(
     rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2",
     query_prefix: str = "",
     min_score: float = 0.08,
+    agent_min_score: float = 0.42,
 ) -> EvalMetrics:
     """Ingest fixtures into a temporary library and evaluate one search config."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
+        env_models = os.environ.get("SCRIPTS_MCP_MODELS_DIR")
+        models_dir = (
+            Path(env_models).expanduser().resolve()
+            if env_models
+            else Path.home() / ".scripts-mcp" / "models"
+        )
         cfg = Config(
             data_dir=tmp_path / ".scripts-mcp",
             embed_model=embed_model,
             rerank_model=rerank_model,
             query_prefix=query_prefix,
             min_score=min_score,
-            models_dir_override=Path.home() / ".scripts-mcp" / "models",
+            agent_min_score=agent_min_score,
+            search_mode=mode,
+            models_dir_override=models_dir,
         )
         cfg.ensure_dirs()
         conn = connect(cfg.db_path)
         init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
-        svc = EmbeddingService.for_config(cfg)
+        svc = (
+            EmbeddingService.for_config(cfg)
+            if mode in ("vector", "hybrid", "hybrid+rerank") and has_fastembed()
+            else None
+        )
 
         ingest_folder(
             conn,
@@ -165,12 +179,15 @@ def evaluate_config(
         )
 
 
-def format_eval_markdown(results: list[EvalMetrics], min_score: float) -> str:
+def format_eval_markdown(
+    results: list[EvalMetrics], min_score: float, agent_min_score: float = 0.42
+) -> str:
     """Format retrieval evaluation metrics as a Markdown report."""
     lines = [
         f"# Retrieval Evaluation Report ({date.today().isoformat()})",
         "",
         f"- `MIN_SCORE`: `{min_score}`",
+        f"- `AGENT_MIN_SCORE`: `{agent_min_score}`",
         "",
         "| Config | Recall@1 | Recall@3 | MRR | No-Match Acc | p50 (ms) | p95 (ms) |",
         "|---|---:|---:|---:|---:|---:|---:|",
@@ -194,19 +211,26 @@ def run_retrieval_eval(
     """Run retrieval eval across requested configurations and write Markdown report."""
     cfg = Config()
     ms = cfg.min_score if min_score is None else min_score
+    ams = cfg.agent_min_score
     queries = load_eval_queries(jsonl_path)
 
     matrix: list[tuple[str, SearchMode, str]] = [
+        ("agent", "agent", ""),
         ("bm25", "bm25", ""),
-        ("vector", "vector", ""),
-        ("hybrid", "hybrid", ""),
-        ("hybrid+rerank", "hybrid+rerank", ""),
-        (
-            "hybrid+rerank+prefix",
-            "hybrid+rerank",
-            "Represent this sentence for searching relevant passages: ",
-        ),
     ]
+    if has_fastembed() and has_sqlite_vec():
+        matrix.extend(
+            [
+                ("vector", "vector", ""),
+                ("hybrid", "hybrid", ""),
+                ("hybrid+rerank", "hybrid+rerank", ""),
+                (
+                    "hybrid+rerank+prefix",
+                    "hybrid+rerank",
+                    "Represent this sentence for searching relevant passages: ",
+                ),
+            ]
+        )
     if configs != "all":
         wanted = {c.strip() for c in configs.split(",") if c.strip()}
         matrix = [m for m in matrix if m[0] in wanted]
@@ -221,10 +245,11 @@ def run_retrieval_eval(
                 fixtures_dir=fixtures_dir,
                 query_prefix=prefix,
                 min_score=ms,
+                agent_min_score=ams,
             )
         )
 
     report_path = out_path or Path(f"evals/results/{date.today().isoformat()}-retrieval.md")
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(format_eval_markdown(results, ms), encoding="utf-8")
+    report_path.write_text(format_eval_markdown(results, ms, ams), encoding="utf-8")
     return results, report_path

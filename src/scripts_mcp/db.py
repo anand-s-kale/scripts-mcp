@@ -9,7 +9,10 @@ import struct
 from pathlib import Path
 from typing import Any
 
-import sqlite_vec
+try:
+    import sqlite_vec
+except ImportError:
+    sqlite_vec = None  # type: ignore[assignment]
 
 from scripts_mcp.models import (
     ChunkRecord,
@@ -24,6 +27,77 @@ SCHEMA_VERSION = "2"
 
 _FTS_OPERATORS = frozenset({"AND", "OR", "NOT", "NEAR"})
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "back",
+        "be",
+        "by",
+        "do",
+        "file",
+        "files",
+        "for",
+        "from",
+        "get",
+        "has",
+        "have",
+        "how",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "local",
+        "make",
+        "multiple",
+        "my",
+        "new",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "out",
+        "over",
+        "run",
+        "script",
+        "scripts",
+        "set",
+        "several",
+        "single",
+        "that",
+        "the",
+        "this",
+        "to",
+        "under",
+        "up",
+        "use",
+        "using",
+        "via",
+        "what",
+        "with",
+    }
+)
+
+
+def content_tokens(query: str) -> list[str]:
+    """Extract unique lowercase content tokens (excluding stopwords and 1-char tokens)."""
+    tokens = _TOKEN_RE.findall(query.lower())
+    out: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        if len(tok) < 2 or tok in _STOPWORDS or tok.upper() in _FTS_OPERATORS:
+            continue
+        if tok not in seen:
+            seen.add(tok)
+            out.append(tok)
+    return out
 
 
 class ModelMismatchError(RuntimeError):
@@ -49,9 +123,12 @@ CREATE TABLE IF NOT EXISTS scripts (
   updated_at           TEXT NOT NULL,
   uses                 INTEGER NOT NULL DEFAULT 0,
   successes            INTEGER NOT NULL DEFAULT 0,
-  failures             INTEGER NOT NULL DEFAULT 0,
-  consecutive_failures INTEGER NOT NULL DEFAULT 0,
-  last_success         TEXT
+  failures                INTEGER NOT NULL DEFAULT 0,
+  consecutive_failures    INTEGER NOT NULL DEFAULT 0,
+  last_success            TEXT,
+  synthetic_queries_json  TEXT,
+  entities_json           TEXT,
+  generalise_reviewed_ver INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS versions (
@@ -132,18 +209,49 @@ def deserialize_f32(blob: bytes) -> list[float]:
     return list(struct.unpack(f"{count}f", blob))
 
 
+def has_sqlite_vec() -> bool:
+    """Return True when the optional sqlite-vec extension package is installed."""
+    return sqlite_vec is not None
+
+
+def has_vec_table(conn: sqlite3.Connection) -> bool:
+    """Return True when chunks_vec exists AND is usable on this connection."""
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunks_vec'"
+    ).fetchone()
+    if row is None:
+        return False
+    try:
+        conn.execute("SELECT 1 FROM chunks_vec LIMIT 0")
+        return True
+    except sqlite3.OperationalError:
+        return False
+
+
 def connect(db_path: Path, *, load_vec: bool = True) -> sqlite3.Connection:
-    """Open a SQLite connection with WAL mode, foreign keys, and sqlite-vec."""
+    """Open a SQLite connection with WAL mode, foreign keys, and optional sqlite-vec."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
-    if load_vec:
+    if load_vec and sqlite_vec is not None:
         conn.enable_load_extension(True)
         sqlite_vec.load(conn)
         conn.enable_load_extension(False)
     return conn
+
+
+def _migrate_scripts_columns(conn: sqlite3.Connection) -> None:
+    cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(scripts)").fetchall()}
+    if "synthetic_queries_json" not in cols:
+        conn.execute("ALTER TABLE scripts ADD COLUMN synthetic_queries_json TEXT")
+    if "entities_json" not in cols:
+        conn.execute("ALTER TABLE scripts ADD COLUMN entities_json TEXT")
+    if "generalise_reviewed_ver" not in cols:
+        conn.execute(
+            "ALTER TABLE scripts ADD COLUMN generalise_reviewed_ver INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def init_schema(
@@ -153,12 +261,18 @@ def init_schema(
     embed_dims: int = 384,
     check_model: bool = False,
 ) -> None:
-    """Create tables, FTS5 triggers, chunks_vec virtual table, and check model meta."""
+    """Create tables, FTS5 triggers, optional chunks_vec virtual table, and check model meta."""
     conn.executescript(SCHEMA_SQL)
-    conn.execute(
-        f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec "
-        f"USING vec0(chunk_id INTEGER PRIMARY KEY, embedding FLOAT[{embed_dims}])"
-    )
+    _migrate_scripts_columns(conn)
+    if sqlite_vec is not None:
+        try:
+            conn.execute(
+                f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec "
+                f"USING vec0(chunk_id INTEGER PRIMARY KEY, embedding FLOAT[{embed_dims}])"
+            )
+        except sqlite3.OperationalError:
+            # Connection opened with load_vec=False
+            pass
     set_meta(conn, "schema_version", SCHEMA_VERSION)
 
     if embed_model is not None:
@@ -177,7 +291,13 @@ def init_schema(
 
 
 def recreate_vec_table(conn: sqlite3.Connection, embed_model: str, embed_dims: int) -> None:
-    """Drop and recreate chunks_vec for a new embedding model/dimension."""
+    """Drop and recreate chunks_vec only when sqlite-vec is loaded on this connection."""
+    if sqlite_vec is None:
+        return
+    try:
+        conn.execute("SELECT vec_version()")
+    except sqlite3.OperationalError:
+        return
     conn.execute("DROP TABLE IF EXISTS chunks_vec")
     conn.execute(
         f"CREATE VIRTUAL TABLE chunks_vec "
@@ -240,8 +360,9 @@ def upsert_script(conn: sqlite3.Connection, meta: ScriptMeta) -> None:
         INSERT INTO scripts (
           id, collection, slug, title, description, language, usage,
           params_json, deps_json, tags_json, trust, current_ver, source,
-          created_at, updated_at, uses, successes, failures, consecutive_failures, last_success
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          created_at, updated_at, uses, successes, failures, consecutive_failures, last_success,
+          synthetic_queries_json, entities_json, generalise_reviewed_ver
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           collection = excluded.collection,
           slug = excluded.slug,
@@ -260,7 +381,10 @@ def upsert_script(conn: sqlite3.Connection, meta: ScriptMeta) -> None:
           successes = excluded.successes,
           failures = excluded.failures,
           consecutive_failures = excluded.consecutive_failures,
-          last_success = excluded.last_success
+          last_success = excluded.last_success,
+          synthetic_queries_json = excluded.synthetic_queries_json,
+          entities_json = excluded.entities_json,
+          generalise_reviewed_ver = excluded.generalise_reviewed_ver
         """,
         (
             meta.id,
@@ -283,6 +407,9 @@ def upsert_script(conn: sqlite3.Connection, meta: ScriptMeta) -> None:
             meta.failures,
             meta.consecutive_failures,
             meta.last_success,
+            json.dumps(meta.synthetic_queries),
+            json.dumps(meta.entities),
+            meta.generalise_reviewed_ver,
         ),
     )
 
@@ -304,12 +431,14 @@ def replace_chunks(
     chunks: list[ChunkRecord],
     vectors: list[list[float]] | None = None,
 ) -> list[int]:
-    """Delete existing chunks (+ vectors) for script_id and insert new ones."""
-    old_rows = conn.execute(
-        "SELECT chunk_id FROM chunks WHERE script_id = ?", (script_id,)
-    ).fetchall()
-    for row in old_rows:
-        conn.execute("DELETE FROM chunks_vec WHERE chunk_id = ?", (int(row["chunk_id"]),))
+    """Delete existing chunks (+ optional vectors) for script_id and insert new ones."""
+    vec_enabled = has_vec_table(conn)
+    if vec_enabled:
+        old_rows = conn.execute(
+            "SELECT chunk_id FROM chunks WHERE script_id = ?", (script_id,)
+        ).fetchall()
+        for row in old_rows:
+            conn.execute("DELETE FROM chunks_vec WHERE chunk_id = ?", (int(row["chunk_id"]),))
 
     conn.execute("DELETE FROM chunks WHERE script_id = ?", (script_id,))
     ids: list[int] = []
@@ -324,7 +453,7 @@ def replace_chunks(
         if cur.lastrowid is not None:
             cid = int(cur.lastrowid)
             ids.append(cid)
-            if vectors is not None and idx < len(vectors):
+            if vec_enabled and vectors is not None and idx < len(vectors):
                 conn.execute(
                     "INSERT INTO chunks_vec(chunk_id, embedding) VALUES (?, ?)",
                     (cid, serialize_f32(vectors[idx])),
@@ -339,6 +468,22 @@ def row_to_script_meta(
     params_raw = json.loads(row["params_json"]) if row["params_json"] else []
     deps_raw = json.loads(row["deps_json"]) if row["deps_json"] else []
     tags_raw = json.loads(row["tags_json"]) if row["tags_json"] else []
+    row_keys = row.keys()
+    syn_raw = (
+        json.loads(row["synthetic_queries_json"])
+        if "synthetic_queries_json" in row_keys and row["synthetic_queries_json"]
+        else []
+    )
+    ent_raw = (
+        json.loads(row["entities_json"])
+        if "entities_json" in row_keys and row["entities_json"]
+        else []
+    )
+    rev_ver = (
+        int(row["generalise_reviewed_ver"] or 0)
+        if "generalise_reviewed_ver" in row_keys
+        else 0
+    )
     return ScriptMeta(
         id=str(row["id"]),
         collection=str(row["collection"]),
@@ -360,6 +505,9 @@ def row_to_script_meta(
         failures=int(row["failures"]),
         consecutive_failures=int(row["consecutive_failures"]),
         last_success=row["last_success"],
+        synthetic_queries=[str(q) for q in syn_raw],
+        entities=[str(e) for e in ent_raw],
+        generalise_reviewed_ver=rev_ver,
         versions=versions or [],
     )
 

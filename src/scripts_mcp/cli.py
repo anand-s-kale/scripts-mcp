@@ -68,9 +68,9 @@ def search(
     collection: Annotated[str | None, typer.Option(help="Filter by collection.")] = None,
     top_k: Annotated[int, typer.Option(help="Max hits to return.")] = 3,
     include_inbox: Annotated[bool, typer.Option(help="Include inbox scripts.")] = False,
-    mode: Annotated[str, typer.Option(help="bm25 | vector | hybrid | hybrid+rerank")] = (
-        "hybrid+rerank"
-    ),
+    mode: Annotated[
+        str | None, typer.Option(help="agent | bm25 | vector | hybrid | hybrid+rerank")
+    ] = None,
 ) -> None:
     """Search the script library from the command line."""
     from scripts_mcp.config import Config
@@ -165,14 +165,59 @@ def eval_tokens(
 def curate(
     step: Annotated[str | None, typer.Option(help="Run a single curator step.")] = None,
     dry_run: Annotated[bool, typer.Option(help="Preview changes without modifying data.")] = False,
+    backend: Annotated[
+        str | None,
+        typer.Option(
+            help="Curator LLM backend: auto | claude | agy | codex | gemini | ollama | none"
+        ),
+    ] = None,
+    export_tasks: Annotated[
+        str | None,
+        typer.Option(help="Export pending curation tasks JSON to path or '-' for stdout."),
+    ] = None,
+    apply_tasks: Annotated[
+        Path | None,
+        typer.Option(help="Apply agent-generated curation JSON from a file."),
+    ] = None,
 ) -> None:
-    """Run the nightly curator pipeline."""
+    """Run the curator pipeline or export/apply agent curation tasks."""
     import json
 
     from scripts_mcp.config import Config
     from scripts_mcp.curator.run import run_curator
+    from scripts_mcp.curator.tasks import apply_curation_results, export_curation_tasks
+    from scripts_mcp.db import connect, init_schema
 
-    res = run_curator(Config(), step=step, dry_run=dry_run)
+    cfg = Config()
+    if export_tasks is not None:
+        cfg.ensure_dirs()
+        conn = connect(cfg.db_path)
+        try:
+            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
+            tasks = export_curation_tasks(conn, cfg)
+        finally:
+            conn.close()
+        rendered = json.dumps(tasks, indent=2, default=str)
+        if export_tasks == "-":
+            typer.echo(rendered)
+        else:
+            Path(export_tasks).write_text(rendered, encoding="utf-8")
+            typer.echo(f"Exported curation tasks to {export_tasks}")
+        return
+
+    if apply_tasks is not None:
+        cfg.ensure_dirs()
+        conn = connect(cfg.db_path)
+        try:
+            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
+            payload = json.loads(apply_tasks.read_text(encoding="utf-8"))
+            res = apply_curation_results(conn, cfg, payload, dry_run=dry_run)
+        finally:
+            conn.close()
+        typer.echo(json.dumps(res, indent=2, default=str))
+        return
+
+    res = run_curator(Config(), step=step, dry_run=dry_run, backend=backend)
     typer.echo(json.dumps(res, indent=2, default=str))
 
 

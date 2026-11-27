@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,6 +14,11 @@ if TYPE_CHECKING:
     from fastembed.rerank.cross_encoder import TextCrossEncoder
 
 _SERVICE_CACHE: dict[tuple[str, str, str], EmbeddingService] = {}
+
+
+def has_fastembed() -> bool:
+    """Return True when the optional fastembed package is installed."""
+    return importlib.util.find_spec("fastembed") is not None
 
 
 def normalize_rerank_score(logit: float, shift: float = 0.0, temp: float = 1.0) -> float:
@@ -58,7 +64,14 @@ class EmbeddingService:
 
     def _get_embedder(self) -> TextEmbedding:
         if self._embedder is None:
-            from fastembed import TextEmbedding
+            try:
+                from fastembed import TextEmbedding
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Local embeddings require optional extra: "
+                    "uv sync --extra local-embeddings "
+                    "(or use default SCRIPTS_MCP_SEARCH_MODE=agent)."
+                ) from exc
 
             self.models_dir.mkdir(parents=True, exist_ok=True)
             self._embedder = TextEmbedding(
@@ -69,7 +82,14 @@ class EmbeddingService:
 
     def _get_reranker(self) -> TextCrossEncoder:
         if self._reranker is None:
-            from fastembed.rerank.cross_encoder import TextCrossEncoder
+            try:
+                from fastembed.rerank.cross_encoder import TextCrossEncoder
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Local reranking requires optional extra: "
+                    "uv sync --extra local-embeddings "
+                    "(or use default SCRIPTS_MCP_SEARCH_MODE=agent)."
+                ) from exc
 
             self.models_dir.mkdir(parents=True, exist_ok=True)
             self._reranker = TextCrossEncoder(

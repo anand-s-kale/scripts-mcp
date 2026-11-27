@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from scripts_mcp.config import Config
-from scripts_mcp.db import ModelMismatchError, connect, init_schema, serialize_f32
-from scripts_mcp.embed import EmbeddingService, normalize_rerank_score
+from scripts_mcp.db import ModelMismatchError, connect, has_sqlite_vec, init_schema, serialize_f32
+from scripts_mcp.embed import EmbeddingService, has_fastembed, normalize_rerank_score
 from scripts_mcp.ingest import ingest_folder, rebuild_index_from_disk, reindex_library, save_script
 from scripts_mcp.models import ChunkRecord, ScriptMeta, ScriptVersion, utc_now_iso
 from scripts_mcp.search import find_scripts, rrf_fuse
@@ -38,14 +38,20 @@ def test_sigmoid_normalization_prevents_negative_logit_inversion() -> None:
     assert s_high * 0.7 < s_high * 1.0
 
 
+@pytest.mark.skipif(
+    not (has_fastembed() and has_sqlite_vec()),
+    reason="requires optional [local-embeddings] extra",
+)
 def test_zero_keyword_overlap_semantic_search_finds_fixture(tmp_path: Path) -> None:
-    cfg = Config(data_dir=tmp_path / ".scripts-mcp", min_score=0.0)
+    cfg = Config(data_dir=tmp_path / ".scripts-mcp", min_score=0.0, search_mode="hybrid")
     cfg.ensure_dirs()
     conn = connect(cfg.db_path)
     init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
 
     fixtures_dir = Path(__file__).parent / "fixtures" / "scripts"
-    ingest_folder(conn, cfg, fixtures_dir, trust="trusted", source="fixtures")
+    ingest_folder(
+        conn, cfg, fixtures_dir, trust="trusted", source="fixtures", embed_vectors=True
+    )
 
     # Query with zero keyword overlap with "excel/make-report"
     # (no "excel", "report", "openpyxl", "xlsx", "header")
@@ -105,6 +111,10 @@ def test_model_mismatch_reindex_and_rebuild_index(tmp_path: Path) -> None:
     conn2.close()
 
 
+@pytest.mark.skipif(
+    not (has_fastembed() and has_sqlite_vec()),
+    reason="requires optional [local-embeddings] extra",
+)
 def test_latency_on_1000_synthetic_scripts_under_400ms(tmp_path: Path) -> None:
     cfg = Config(data_dir=tmp_path / ".scripts-mcp", min_score=0.0)
     cfg.ensure_dirs()

@@ -11,8 +11,8 @@ from pydantic import BaseModel
 from scripts_mcp.config import DEFAULT_TAXONOMY, Config
 from scripts_mcp.curator.llm import CuratorLLM
 from scripts_mcp.db import fetch_script_meta, upsert_script
-from scripts_mcp.models import utc_now_iso
-from scripts_mcp.store import write_meta_mirror
+from scripts_mcp.models import slugify, utc_now_iso
+from scripts_mcp.store import safe_child, write_meta_mirror
 
 
 class GroupDecision(BaseModel):
@@ -80,23 +80,33 @@ def group_uncategorised(
             continue
 
         if decision.new_collection_proposal and decision.new_collection_proposal not in taxonomy:
-            result["proposed_collections"].append(decision.new_collection_proposal)
-            if not dry_run:
-                prop_dir = config.proposals_dir / f"new-col-{decision.new_collection_proposal}"
-                prop_dir.mkdir(parents=True, exist_ok=True)
-                (prop_dir / "proposal.json").write_text(
-                    json.dumps(
-                        {
-                            "id": prop_dir.name,
-                            "kind": "new_collection",
-                            "script_id": sid,
-                            "collection_name": decision.new_collection_proposal,
-                            "created_at": utc_now_iso(),
-                        },
-                        indent=2,
-                    ),
-                    encoding="utf-8",
-                )
+            raw_prop = decision.new_collection_proposal.strip()
+            col_slug = slugify(raw_prop)
+            if (
+                raw_prop
+                and col_slug
+                and "/" not in raw_prop
+                and "\\" not in raw_prop
+                and ".." not in raw_prop
+                and ":" not in raw_prop
+            ):
+                result["proposed_collections"].append(col_slug)
+                if not dry_run:
+                    prop_dir = safe_child(config.proposals_dir, f"new-col-{col_slug}")
+                    prop_dir.mkdir(parents=True, exist_ok=True)
+                    (prop_dir / "proposal.json").write_text(
+                        json.dumps(
+                            {
+                                "id": prop_dir.name,
+                                "kind": "new_collection",
+                                "script_id": sid,
+                                "collection_name": col_slug,
+                                "created_at": utc_now_iso(),
+                            },
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
 
         if decision.collection in taxonomy and decision.collection != "uncategorised":
             result["grouped"].append(f"{sid} -> {decision.collection}")

@@ -119,6 +119,9 @@ class ScriptMeta(BaseModel):
     consecutive_failures: int = 0
     last_success: str | None = None
     near_duplicate_of: str | None = None
+    synthetic_queries: list[str] = Field(default_factory=list)
+    entities: list[str] = Field(default_factory=list)
+    generalise_reviewed_ver: int = 0
     versions: list[ScriptVersion] = Field(default_factory=list)
 
 
@@ -151,11 +154,22 @@ class SearchHit(BaseModel):
     lines: int
 
 
+class CatalogEntry(BaseModel):
+    """Ultra-compact script entry for agent-side semantic matching when BM25 misses."""
+
+    id: str
+    language: str
+    title: str
+    tags: list[str] = Field(default_factory=list)
+
+
 class FindResponse(BaseModel):
     """MCP response payload for find_script."""
 
     hits: list[SearchHit]
     hint: str
+    catalog: list[CatalogEntry] = Field(default_factory=list)
+    mode: str = "agent"
 
 
 class CopyResponse(BaseModel):

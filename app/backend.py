@@ -22,7 +22,7 @@ from scripts_mcp.db import connect, fetch_script_meta, init_schema, row_to_scrip
 from scripts_mcp.ingest import save_script
 from scripts_mcp.models import SCRIPT_EXTENSIONS, TrustState
 from scripts_mcp.search import find_scripts
-from scripts_mcp.store import list_collections, script_dir, set_script_trust
+from scripts_mcp.store import list_collections, safe_child, set_script_trust
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -216,7 +216,11 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
         "/api/scripts/{collection}/{slug}/open-folder", dependencies=[Depends(_require_token)]
     )
     def api_open_folder(collection: str, slug: str) -> dict[str, Any]:
-        folder = script_dir(cfg, collection, slug)
+        try:
+            col_dir = safe_child(cfg.library_dir, collection)
+            folder = safe_child(col_dir, slug)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not folder.is_dir():
             raise HTTPException(status_code=404, detail="Folder not found")
         if hasattr(os, "startfile"):
@@ -257,7 +261,10 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
 
     @app.post("/api/inbox/{item_id}/approve", dependencies=[Depends(_require_token)])
     def api_inbox_approve(item_id: str, body: InboxApproveBody) -> dict[str, Any]:
-        item_dir = cfg.inbox_dir / item_id
+        try:
+            item_dir = safe_child(cfg.inbox_dir, item_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not item_dir.is_dir():
             raise HTTPException(status_code=404, detail="Inbox item not found")
         script_file = next(
@@ -293,7 +300,10 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
 
     @app.post("/api/inbox/{item_id}/reject", dependencies=[Depends(_require_token)])
     def api_inbox_reject(item_id: str) -> dict[str, Any]:
-        item_dir = cfg.inbox_dir / item_id
+        try:
+            item_dir = safe_child(cfg.inbox_dir, item_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not item_dir.is_dir():
             raise HTTPException(status_code=404, detail="Inbox item not found")
         shutil.rmtree(item_dir, ignore_errors=True)
@@ -308,6 +318,8 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
         conn = _open_db()
         try:
             return accept_proposal(conn, cfg, proposal_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         finally:
@@ -317,6 +329,8 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
     def api_proposal_reject(proposal_id: str) -> dict[str, Any]:
         try:
             return reject_proposal(cfg, proposal_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -375,6 +389,9 @@ def create_app(config: Config | None = None, token: str | None = None) -> FastAP
     def api_settings() -> dict[str, Any]:
         return {
             "data_dir": str(cfg.data_dir),
+            "search_mode": cfg.search_mode,
+            "curator_backend": cfg.curator_backend,
+            "agent_min_score": cfg.agent_min_score,
             "embed_model": cfg.embed_model,
             "embed_dims": cfg.embed_dims,
             "rerank_model": cfg.rerank_model,

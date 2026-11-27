@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 import sqlite3
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, cast
 
 from scripts_mcp.config import (
     RECENCY_BOOST,
@@ -17,11 +19,17 @@ from scripts_mcp.config import (
     TRUST_MULTIPLIER,
     Config,
 )
-from scripts_mcp.db import escape_fts_query, log_event, serialize_f32
-from scripts_mcp.embed import EmbeddingService, normalize_rerank_score
-from scripts_mcp.models import FindResponse, SearchHit
+from scripts_mcp.db import (
+    content_tokens,
+    escape_fts_query,
+    has_vec_table,
+    log_event,
+    serialize_f32,
+)
+from scripts_mcp.embed import EmbeddingService, has_fastembed, normalize_rerank_score
+from scripts_mcp.models import CatalogEntry, FindResponse, SearchHit
 
-SearchMode = Literal["bm25", "vector", "hybrid", "hybrid+rerank"]
+SearchMode = Literal["agent", "bm25", "vector", "hybrid", "hybrid+rerank"]
 
 
 def rrf_fuse(
@@ -49,10 +57,23 @@ def _recency_factor(updated_at: str) -> float:
         return 0.0
 
 
-def _bm25_chunk_ranks(conn: sqlite3.Connection, query: str, limit: int = 30) -> dict[int, int]:
-    fts_query = escape_fts_query(query)
+_WORD_RE = re.compile(r"[a-z0-9_]+")
+
+
+def _bm25_chunk_scores(
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int = 30,
+    *,
+    use_content_tokens: bool = False,
+) -> tuple[dict[int, int], dict[int, float]]:
+    if use_content_tokens:
+        q_tokens = content_tokens(query)
+        fts_query = " OR ".join(f'"{t}"' for t in q_tokens)
+    else:
+        fts_query = escape_fts_query(query)
     if not fts_query:
-        return {}
+        return {}, {}
     rows = conn.execute(
         """
         SELECT c.chunk_id, bm25(chunks_fts) AS rank_score
@@ -64,7 +85,27 @@ def _bm25_chunk_ranks(conn: sqlite3.Connection, query: str, limit: int = 30) -> 
         """,
         (fts_query, limit),
     ).fetchall()
-    return {int(row["chunk_id"]): idx for idx, row in enumerate(rows, start=1)}
+    ranks: dict[int, int] = {}
+    strengths: dict[int, float] = {}
+    for idx, row in enumerate(rows, start=1):
+        cid = int(row["chunk_id"])
+        ranks[cid] = idx
+        strengths[cid] = max(0.0, -float(row["rank_score"]))
+    return ranks, strengths
+
+
+def _bm25_chunk_ranks(conn: sqlite3.Connection, query: str, limit: int = 30) -> dict[int, int]:
+    ranks, _ = _bm25_chunk_scores(conn, query, limit=limit)
+    return ranks
+
+
+def _token_matches(q_tok: str, text_lower: str, words: set[str]) -> bool:
+    if q_tok in words or q_tok in text_lower:
+        return True
+    if len(q_tok) >= 5:
+        prefix = q_tok[:5]
+        return any(w.startswith(prefix) for w in words)
+    return False
 
 
 def _vector_chunk_ranks(
@@ -81,6 +122,56 @@ def _vector_chunk_ranks(
     return {int(row["chunk_id"]): idx for idx, row in enumerate(rows, start=1)}
 
 
+def _fetch_catalog_fallback(
+    conn: sqlite3.Connection,
+    *,
+    language: str | None,
+    collection: str | None,
+    include_inbox: bool,
+    exclude_ids: set[str],
+    limit: int,
+) -> list[CatalogEntry]:
+    if limit <= 0:
+        return []
+    allowed_trust = ("trusted", "inbox") if include_inbox else ("trusted",)
+    trust_ph = ",".join("?" for _ in allowed_trust)
+    clauses = [f"trust IN ({trust_ph})"]
+    params: list[object] = [*allowed_trust]
+    if language:
+        clauses.append("language = ?")
+        params.append(language)
+    if collection:
+        clauses.append("collection = ?")
+        params.append(collection)
+    if exclude_ids:
+        ex_ph = ",".join("?" for _ in exclude_ids)
+        clauses.append(f"id NOT IN ({ex_ph})")
+        params.extend(sorted(exclude_ids))
+    params.append(limit)
+    rows = conn.execute(
+        f"""
+        SELECT id, language, title, tags_json
+        FROM scripts
+        WHERE {" AND ".join(clauses)}
+        ORDER BY uses DESC, updated_at DESC
+        LIMIT ?
+        """,
+        params,
+    ).fetchall()
+    out: list[CatalogEntry] = []
+    for r in rows:
+        tags_raw = json.loads(r["tags_json"]) if r["tags_json"] else []
+        out.append(
+            CatalogEntry(
+                id=str(r["id"]),
+                language=str(r["language"]),
+                title=str(r["title"]),
+                tags=[str(t) for t in tags_raw[:5]],
+            )
+        )
+    return out
+
+
 def find_scripts(
     conn: sqlite3.Connection,
     config: Config,
@@ -90,39 +181,86 @@ def find_scripts(
     collection: str | None = None,
     top_k: int = 3,
     include_inbox: bool = False,
-    mode: SearchMode = "hybrid+rerank",
+    mode: SearchMode | None = None,
     embedder: EmbeddingService | None = None,
     log: bool = True,
 ) -> FindResponse:
-    """Search the script library using BM25, vector, RRF, and cross-encoder reranking."""
+    """Search the script library (agent-first BM25+catalog or optional vector+rerank)."""
+    active_mode: SearchMode = mode or cast(SearchMode, config.search_mode)
+    if active_mode in ("vector", "hybrid", "hybrid+rerank") and embedder is None:
+        if not (has_fastembed() and has_vec_table(conn)):
+            active_mode = "agent"
+
     if not task.strip():
+        catalog = (
+            _fetch_catalog_fallback(
+                conn,
+                language=language,
+                collection=collection,
+                include_inbox=include_inbox,
+                exclude_ids=set(),
+                limit=config.catalog_fallback_limit,
+            )
+            if active_mode == "agent"
+            else []
+        )
         if log:
             log_event(conn, "find", agent=config.agent, query=task, payload={"hits": []})
             conn.commit()
         return FindResponse(
             hits=[],
             hint="No searchable terms in query. Write a new script, then call save_script.",
+            catalog=catalog,
+            mode=active_mode,
         )
 
-    svc = embedder or (
-        EmbeddingService.for_config(config) if mode != "bm25" else None
-    )
+    use_vectors = active_mode in ("vector", "hybrid", "hybrid+rerank")
+    svc = embedder or (EmbeddingService.for_config(config) if use_vectors else None)
 
-    bm25_ranks = _bm25_chunk_ranks(conn, task, limit=30) if mode != "vector" else {}
+    q_tokens = content_tokens(task) if active_mode == "agent" else []
+    bm25_strengths: dict[int, float] = {}
+    if active_mode != "vector":
+        bm25_ranks, bm25_strengths = _bm25_chunk_scores(
+            conn, task, limit=30, use_content_tokens=(active_mode == "agent")
+        )
+    else:
+        bm25_ranks = {}
     vec_ranks: dict[int, int] = {}
-    if mode != "bm25" and svc is not None:
+    if use_vectors and svc is not None:
         query_vec = svc.embed_query(task)
         vec_ranks = _vector_chunk_ranks(conn, query_vec, limit=30)
 
     chunk_scores = rrf_fuse(bm25_ranks, vec_ranks, k=RRF_K)
     if not chunk_scores:
-        if log:
-            log_event(conn, "find", agent=config.agent, query=task, payload={"hits": []})
-            conn.commit()
-        return FindResponse(
-            hits=[],
-            hint="No good match. Write a new script, then call save_script.",
+        catalog = (
+            _fetch_catalog_fallback(
+                conn,
+                language=language,
+                collection=collection,
+                include_inbox=include_inbox,
+                exclude_ids=set(),
+                limit=config.catalog_fallback_limit,
+            )
+            if active_mode == "agent"
+            else []
         )
+        if log:
+            log_event(
+                conn,
+                "find",
+                agent=config.agent,
+                query=task,
+                payload={"hits": [], "mode": active_mode, "catalog_count": len(catalog)},
+            )
+            conn.commit()
+        hint = (
+            "No exact keyword match; inspect 'catalog' using your own reasoning and call "
+            "get_script(id) or copy_script(id, dest_dir) if one fits, else write a new script "
+            "and call save_script."
+            if catalog
+            else "No good match. Write a new script, then call save_script."
+        )
+        return FindResponse(hits=[], hint=hint, catalog=catalog, mode=active_mode)
 
     # Map chunks -> scripts (max score over chunks per script)
     chunk_ids = list(chunk_scores.keys())
@@ -143,6 +281,7 @@ def find_scripts(
         f"""
         SELECT
             c.chunk_id,
+            c.text AS chunk_text,
             s.*,
             v.lines AS current_lines
         FROM chunks c
@@ -154,6 +293,8 @@ def find_scripts(
     ).fetchall()
 
     script_best_rrf: dict[str, float] = {}
+    script_best_bm25: dict[str, float] = {}
+    script_texts: dict[str, list[str]] = {}
     script_rows: dict[str, sqlite3.Row] = {}
     for r in rows:
         sid = str(r["id"])
@@ -162,23 +303,57 @@ def find_scripts(
         if sid not in script_best_rrf or sc > script_best_rrf[sid]:
             script_best_rrf[sid] = sc
             script_rows[sid] = r
+        bm_s = bm25_strengths.get(cid, 0.0)
+        if sid not in script_best_bm25 or bm_s > script_best_bm25[sid]:
+            script_best_bm25[sid] = bm_s
+        if sid not in script_texts:
+            script_texts[sid] = [
+                str(r["title"]),
+                str(r["description"]),
+                str(r["tags_json"] or ""),
+                str(r["deps_json"] or ""),
+            ]
+        script_texts[sid].append(str(r["chunk_text"] or ""))
 
+    candidate_limit = RERANK_CANDIDATES if active_mode == "hybrid+rerank" else max(top_k, 10)
     candidate_ids = sorted(
         script_best_rrf.keys(), key=lambda s: script_best_rrf[s], reverse=True
-    )[:RERANK_CANDIDATES]
+    )[:candidate_limit]
 
     if not candidate_ids:
-        if log:
-            log_event(conn, "find", agent=config.agent, query=task, payload={"hits": []})
-            conn.commit()
-        return FindResponse(
-            hits=[],
-            hint="No good match. Write a new script, then call save_script.",
+        catalog = (
+            _fetch_catalog_fallback(
+                conn,
+                language=language,
+                collection=collection,
+                include_inbox=include_inbox,
+                exclude_ids=set(),
+                limit=config.catalog_fallback_limit,
+            )
+            if active_mode == "agent"
+            else []
         )
+        if log:
+            log_event(
+                conn,
+                "find",
+                agent=config.agent,
+                query=task,
+                payload={"hits": [], "mode": active_mode, "catalog_count": len(catalog)},
+            )
+            conn.commit()
+        hint = (
+            "No exact keyword match; inspect 'catalog' using your own reasoning and call "
+            "get_script(id) or copy_script(id, dest_dir) if one fits, else write a new script "
+            "and call save_script."
+            if catalog
+            else "No good match. Write a new script, then call save_script."
+        )
+        return FindResponse(hits=[], hint=hint, catalog=catalog, mode=active_mode)
 
-    # Fetch summary chunk text for reranking
+    # Fetch summary chunk text for reranking when in hybrid+rerank
     summary_texts: dict[str, str] = {}
-    if mode == "hybrid+rerank" and svc is not None:
+    if active_mode == "hybrid+rerank" and svc is not None:
         cand_ph = ",".join("?" for _ in candidate_ids)
         sum_rows = conn.execute(
             f"""
@@ -197,6 +372,16 @@ def find_scripts(
             )
             for sid, logit in zip(candidate_ids, raw_logits, strict=False)
         }
+    elif active_mode == "agent":
+        base_scores = {}
+        denom = max(1, len(q_tokens))
+        for sid in candidate_ids:
+            combined = " ".join(script_texts.get(sid, [])).lower()
+            words = set(_WORD_RE.findall(combined))
+            matched = sum(1 for qt in q_tokens if _token_matches(qt, combined, words))
+            coverage = matched / denom
+            bm25_conf = 1.0 - math.exp(-script_best_bm25.get(sid, 0.0) / 6.0)
+            base_scores[sid] = 0.65 * coverage + 0.35 * bm25_conf
     else:
         max_rrf = max(script_best_rrf[sid] for sid in candidate_ids) or 1.0
         base_scores = {sid: script_best_rrf[sid] / max_rrf for sid in candidate_ids}
@@ -243,10 +428,24 @@ def find_scripts(
         )
 
     scored_hits.sort(key=lambda h: h.score, reverse=True)
-    if mode == "hybrid+rerank":
+    if active_mode == "hybrid+rerank":
         filtered = [h for h in scored_hits if h.score >= config.min_score][:top_k]
+    elif active_mode == "agent":
+        filtered = [h for h in scored_hits if h.score >= config.agent_min_score][:top_k]
     else:
         filtered = scored_hits[:top_k]
+
+    if active_mode == "agent" and len(filtered) < top_k:
+        catalog = _fetch_catalog_fallback(
+            conn,
+            language=language,
+            collection=collection,
+            include_inbox=include_inbox,
+            exclude_ids={h.id for h in filtered},
+            limit=config.catalog_fallback_limit,
+        )
+    else:
+        catalog = []
 
     if log:
         log_event(
@@ -254,20 +453,26 @@ def find_scripts(
             "find",
             agent=config.agent,
             query=task,
-            payload={"hits": [h.id for h in filtered], "mode": mode},
+            payload={"hits": [h.id for h in filtered], "mode": active_mode},
         )
         conn.commit()
 
     if not filtered:
-        return FindResponse(
-            hits=[],
-            hint=(
+        hint = (
+            "No exact keyword match; inspect 'catalog' using your own reasoning and call "
+            "get_script(id) or copy_script(id, dest_dir) if one fits, else write a new script "
+            "and call save_script."
+            if catalog
+            else (
                 f"No good match (best score {best_raw:.2f}). "
                 "Write a new script, then call save_script."
-            ),
+            )
         )
+        return FindResponse(hits=[], hint=hint, catalog=catalog, mode=active_mode)
 
     return FindResponse(
         hits=filtered,
         hint="Use copy_script(id, dest_dir) then edit; do not retype the code.",
+        catalog=catalog,
+        mode=active_mode,
     )

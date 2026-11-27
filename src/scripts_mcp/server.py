@@ -9,7 +9,8 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 
 from scripts_mcp.config import Config
-from scripts_mcp.db import connect, init_schema
+from scripts_mcp.curator.tasks import apply_curation_results, export_curation_tasks
+from scripts_mcp.db import connect, has_vec_table, init_schema
 from scripts_mcp.ingest import save_script as ingest_save_script
 from scripts_mcp.models import Language
 from scripts_mcp.search import find_scripts
@@ -32,14 +33,15 @@ def create_server(config: Config | None = None) -> MCPServer:
     cfg = config or Config()
     cfg.ensure_dirs()
 
-    # Check embedding model compatibility on startup
+    # Initialize schema and check embedding model compatibility once at startup
     boot_conn = connect(cfg.db_path)
     try:
+        vec_usable = has_vec_table(boot_conn)
         init_schema(
             boot_conn,
             embed_model=cfg.embed_model,
             embed_dims=cfg.embed_dims,
-            check_model=True,
+            check_model=(cfg.search_mode != "agent" and vec_usable),
         )
     finally:
         boot_conn.close()
@@ -55,7 +57,6 @@ def create_server(config: Config | None = None) -> MCPServer:
     ) -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             res = find_scripts(
                 conn,
                 cfg,
@@ -77,9 +78,9 @@ def create_server(config: Config | None = None) -> MCPServer:
         top_k: int = 3,
         include_inbox: bool = False,
     ) -> str:
-        """Search the library of working scripts BEFORE writing any new script or automation.
+        """Search the script library BEFORE writing a new script.
 
-        If a hit fits, call copy_script and edit only what differs.
+        Call copy_script if a hit or catalog entry fits.
         """
         return await asyncio.to_thread(
             _find_sync, task, language, collection, top_k, include_inbox
@@ -88,7 +89,6 @@ def create_server(config: Config | None = None) -> MCPServer:
     def _get_sync(id: str, include_code: bool, version: int | None) -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             details = get_script_details(
                 conn, cfg, id, include_code=include_code, version=version
             )
@@ -115,7 +115,6 @@ def create_server(config: Config | None = None) -> MCPServer:
     ) -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             res = copy_script_to_dir(
                 conn, cfg, id, dest_dir, filename=filename, overwrite=overwrite
             )
@@ -145,10 +144,11 @@ def create_server(config: Config | None = None) -> MCPServer:
         params: list[str] | None,
         task: str | None,
         based_on: str | None,
+        synthetic_queries: list[str] | None,
+        entities: list[str] | None,
     ) -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             tags = [task] if task else None
             res = ingest_save_script(
                 conn,
@@ -162,6 +162,8 @@ def create_server(config: Config | None = None) -> MCPServer:
                 params=params,
                 tags=tags,
                 based_on=based_on,
+                synthetic_queries=synthetic_queries,
+                entities=entities,
             )
             return _compact_json(res.model_dump())
         finally:
@@ -178,8 +180,13 @@ def create_server(config: Config | None = None) -> MCPServer:
         params: list[str] | None = None,
         task: str | None = None,
         based_on: str | None = None,
+        synthetic_queries: list[str] | None = None,
+        entities: list[str] | None = None,
     ) -> str:
-        """Save a new working script (no secrets) into the library inbox for reuse."""
+        """Save a working script (no secrets) into the library inbox.
+
+        Optionally include synthetic_queries and entities for better retrieval.
+        """
         return await asyncio.to_thread(
             _save_sync,
             path,
@@ -191,6 +198,8 @@ def create_server(config: Config | None = None) -> MCPServer:
             params,
             task,
             based_on,
+            synthetic_queries,
+            entities,
         )
 
     def _report_sync(
@@ -198,7 +207,6 @@ def create_server(config: Config | None = None) -> MCPServer:
     ) -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             res = report_script_outcome(
                 conn, cfg, id, worked=worked, notes=notes, changed_lines=changed_lines
             )
@@ -221,7 +229,6 @@ def create_server(config: Config | None = None) -> MCPServer:
     def _list_collections_sync() -> str:
         conn = connect(cfg.db_path)
         try:
-            init_schema(conn, embed_model=cfg.embed_model, embed_dims=cfg.embed_dims)
             cols = store_list_collections(conn)
             return _compact_json([c.model_dump() for c in cols])
         finally:
@@ -231,6 +238,37 @@ def create_server(config: Config | None = None) -> MCPServer:
     async def list_collections() -> str:
         """List available script collections and their active script counts."""
         return await asyncio.to_thread(_list_collections_sync)
+
+    def _curate_pending_sync(max_items: int) -> str:
+        conn = connect(cfg.db_path)
+        try:
+            tasks = export_curation_tasks(conn, cfg, max_items=max_items)
+            return _compact_json(tasks)
+        finally:
+            conn.close()
+
+    @mcp.tool()
+    async def curate_pending(max_items: int = 10) -> str:
+        """Export pending inbox/generalise paths (quarantining secrets) for curation."""
+        return await asyncio.to_thread(_curate_pending_sync, max_items)
+
+    def _apply_curation_sync(results_json: str, dry_run: bool) -> str:
+        conn = connect(cfg.db_path)
+        try:
+            payload = json.loads(results_json)
+            if not isinstance(payload, dict):
+                return _compact_json({"error": "results_json must decode to a JSON object"})
+            res = apply_curation_results(conn, cfg, payload, dry_run=dry_run)
+            return _compact_json(res)
+        except json.JSONDecodeError as exc:
+            return _compact_json({"error": f"Invalid JSON: {exc}"})
+        finally:
+            conn.close()
+
+    @mcp.tool()
+    async def apply_curation(results_json: str, dry_run: bool = False) -> str:
+        """Validate and apply agent curation JSON (writes proposals, never auto-executes)."""
+        return await asyncio.to_thread(_apply_curation_sync, results_json, dry_run)
 
     return mcp
 
