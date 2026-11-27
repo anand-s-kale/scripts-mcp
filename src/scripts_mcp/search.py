@@ -125,11 +125,15 @@ def _vector_chunk_ranks(
 def _fetch_catalog_fallback(
     conn: sqlite3.Connection,
     *,
+    query: str = "",
     language: str | None,
     collection: str | None,
     include_inbox: bool,
     exclude_ids: set[str],
     limit: int,
+    preferred_ids: list[str] | None = None,
+    preferred_collections: set[str] | None = None,
+    preferred_languages: set[str] | None = None,
 ) -> list[CatalogEntry]:
     if limit <= 0:
         return []
@@ -147,29 +151,59 @@ def _fetch_catalog_fallback(
         ex_ph = ",".join("?" for _ in exclude_ids)
         clauses.append(f"id NOT IN ({ex_ph})")
         params.extend(sorted(exclude_ids))
-    params.append(limit)
     rows = conn.execute(
         f"""
-        SELECT id, language, title, tags_json
+        SELECT id, collection, language, title, description, tags_json, uses, updated_at
         FROM scripts
         WHERE {" AND ".join(clauses)}
-        ORDER BY uses DESC, updated_at DESC
-        LIMIT ?
         """,
         params,
     ).fetchall()
-    out: list[CatalogEntry] = []
+
+    q_tokens = content_tokens(query) or [
+        t for t in _WORD_RE.findall(query.lower()) if len(t) >= 2
+    ]
+    pref_rank: dict[str, int] = {}
+    if preferred_ids:
+        total_pref = len(preferred_ids)
+        for idx, pid in enumerate(preferred_ids):
+            pref_rank[pid] = total_pref - idx
+    pref_cols = set(preferred_collections or ())
+    pref_langs = set(preferred_languages or ())
+    q_words = set(_WORD_RE.findall(query.lower()))
+
+    scored: list[tuple[tuple[int, int, int, int, str], CatalogEntry]] = []
     for r in rows:
+        sid = str(r["id"])
+        col = str(r["collection"])
+        lang = str(r["language"])
+        title = str(r["title"])
+        desc = str(r["description"] or "")
         tags_raw = json.loads(r["tags_json"]) if r["tags_json"] else []
-        out.append(
-            CatalogEntry(
-                id=str(r["id"]),
-                language=str(r["language"]),
-                title=str(r["title"]),
-                tags=[str(t) for t in tags_raw[:5]],
+        tags = [str(t) for t in tags_raw[:5]]
+
+        combined = f"{sid} {col} {lang} {title} {desc} {' '.join(tags)}".lower()
+        words = set(_WORD_RE.findall(combined))
+        overlap = sum(1 for qt in q_tokens if _token_matches(qt, combined, words))
+        col_lang_bonus = (2 if (col in pref_cols or col.lower() in q_words) else 0) + (
+            1 if (lang in pref_langs or lang.lower() in q_words) else 0
+        )
+        sort_key = (
+            pref_rank.get(sid, 0),
+            overlap,
+            col_lang_bonus,
+            int(r["uses"]),
+            str(r["updated_at"]),
+        )
+        scored.append(
+            (
+                sort_key,
+                CatalogEntry(id=sid, language=lang, title=title, tags=tags),
             )
         )
-    return out
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [entry for _, entry in scored[:limit]]
 
 
 def find_scripts(
@@ -195,6 +229,7 @@ def find_scripts(
         catalog = (
             _fetch_catalog_fallback(
                 conn,
+                query=task,
                 language=language,
                 collection=collection,
                 include_inbox=include_inbox,
@@ -235,6 +270,7 @@ def find_scripts(
         catalog = (
             _fetch_catalog_fallback(
                 conn,
+                query=task,
                 language=language,
                 collection=collection,
                 include_inbox=include_inbox,
@@ -324,6 +360,7 @@ def find_scripts(
         catalog = (
             _fetch_catalog_fallback(
                 conn,
+                query=task,
                 language=language,
                 collection=collection,
                 include_inbox=include_inbox,
@@ -435,14 +472,20 @@ def find_scripts(
     else:
         filtered = scored_hits[:top_k]
 
-    if active_mode == "agent" and len(filtered) < top_k:
+    if active_mode == "agent" and not filtered:
+        pref_cols = {str(script_rows[sid]["collection"]) for sid in candidate_ids[:3]}
+        pref_langs = {str(script_rows[sid]["language"]) for sid in candidate_ids[:3]}
         catalog = _fetch_catalog_fallback(
             conn,
+            query=task,
             language=language,
             collection=collection,
             include_inbox=include_inbox,
-            exclude_ids={h.id for h in filtered},
+            exclude_ids=set(),
             limit=config.catalog_fallback_limit,
+            preferred_ids=candidate_ids,
+            preferred_collections=pref_cols,
+            preferred_languages=pref_langs,
         )
     else:
         catalog = []

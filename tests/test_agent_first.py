@@ -48,8 +48,7 @@ def test_agent_mode_synthetic_queries_and_catalog_fallback(tmp_path: Path) -> No
     )
     assert res.mode == "agent"
     assert res.hits == []
-    assert res.catalog
-    assert any(entry.id == "excel/make-report" for entry in res.catalog)
+    assert 0 < len(res.catalog) <= 12
     assert "catalog" in res.hint
 
     # Saving with agent-supplied synthetic_queries enables instant paraphrased retrieval
@@ -110,6 +109,11 @@ def test_extract_json_payload_handles_fences_and_claude_envelope() -> None:
     )
     assert json.loads(extract_json_payload(claude_env)) == {"collection": "excel"}
 
+    agy_env = json.dumps(
+        {"response": '```json\n{"collection": "pdf"}\n```'}
+    )
+    assert json.loads(extract_json_payload(agy_env)) == {"collection": "pdf"}
+
 
 def test_cli_agent_windows_cmd_resolution_sandbox_and_fallback(tmp_path: Path) -> None:
     """B4/B5: resolve full .cmd shim path, pass prompt on stdin, sandbox flags, fallback."""
@@ -139,11 +143,17 @@ def test_cli_agent_windows_cmd_resolution_sandbox_and_fallback(tmp_path: Path) -
             call_args, call_kwargs = mock_run.call_args
             cmd = call_args[0]
             assert cmd[0] == rf"X:\npm\{backend}.CMD"
-            assert call_kwargs["input"] == "classify"
+            if backend == "agy":
+                assert cmd[1] == "-p"
+                assert cmd[2] == "classify"
+                assert "--disable-slash-commands" not in cmd
+                assert "--sandbox" in cmd and "--mode" in cmd and "plan" in cmd
+                assert "--output-format" in cmd and "json" in cmd
+                assert call_kwargs["input"] is None
+            else:
+                assert call_kwargs["input"] == "classify"
             if backend == "claude":
                 assert "--tools" in cmd and "--permission-mode" in cmd
-            elif backend == "agy":
-                assert "--sandbox" in cmd and "--mode" in cmd
             elif backend == "codex":
                 assert "--sandbox" in cmd and "read-only" in cmd
             elif backend == "gemini":
@@ -377,3 +387,45 @@ def test_synthetic_queries_survive_reindex_rebuild_and_new_version(tmp_path: Pat
     hit_res = find_scripts(conn2, cfg, "produce customer billing statement")
     assert hit_res.hits and hit_res.hits[0].id == "pdf/invoice-generator"
     conn2.close()
+
+
+def test_find_script_hit_omits_catalog_and_stays_under_400_tokens(tmp_path: Path) -> None:
+    """V2: when find_script has >=1 hit, catalog is omitted and reply stays under ~400 tokens."""
+    cfg = Config(data_dir=tmp_path / ".scripts-mcp", search_mode="agent")
+    cfg.ensure_dirs()
+    conn = connect(cfg.db_path, load_vec=False)
+    init_schema(conn)
+    fixtures_dir = Path(__file__).parent / "fixtures" / "scripts"
+    ingest_folder(conn, cfg, fixtures_dir, trust="trusted", source="fixtures")
+
+    res = find_scripts(conn, cfg, "excel report with bold headers", top_k=3)
+    assert len(res.hits) >= 1
+    assert res.catalog == []
+    compact_json = json.dumps(res.model_dump(), separators=(",", ":"))
+    assert len(compact_json) < 1600, f"Reply too large ({len(compact_json)} chars)"
+    conn.close()
+
+
+def test_catalog_fallback_limit_and_query_ranking(tmp_path: Path) -> None:
+    """V2: catalog is capped at default 12 and ranked by query relevance over global uses."""
+    cfg = Config(data_dir=tmp_path / ".scripts-mcp", search_mode="agent")
+    assert cfg.catalog_fallback_limit == 12
+    cfg.ensure_dirs()
+    conn = connect(cfg.db_path, load_vec=False)
+    init_schema(conn)
+    fixtures_dir = Path(__file__).parent / "fixtures" / "scripts"
+    ingest_folder(conn, cfg, fixtures_dir, trust="trusted", source="fixtures")
+
+    # Inflate uses on an unrelated script so global uses sorting would put it #1
+    conn.execute("UPDATE scripts SET uses = 999 WHERE id = 'git/git-branch-cleanup'")
+    conn.commit()
+
+    res = find_scripts(conn, cfg, "powershell registry audit", top_k=3)
+    assert res.hits == []
+    assert 0 < len(res.catalog) <= 12
+    cat_ids = [c.id for c in res.catalog]
+    ps_indices = [i for i, c in enumerate(res.catalog) if c.language == "powershell"]
+    assert ps_indices, "Expected powershell scripts in query-ranked catalog"
+    if "git/git-branch-cleanup" in cat_ids:
+        assert min(ps_indices) < cat_ids.index("git/git-branch-cleanup")
+    conn.close()

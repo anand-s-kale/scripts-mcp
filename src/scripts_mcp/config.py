@@ -103,7 +103,7 @@ class Config:
         default_factory=lambda: os.environ.get("SCRIPTS_MCP_CURATOR_CMD") or None
     )
     catalog_fallback_limit: int = field(
-        default_factory=lambda: int(os.environ.get("SCRIPTS_MCP_CATALOG_LIMIT", "30"))
+        default_factory=lambda: int(os.environ.get("SCRIPTS_MCP_CATALOG_LIMIT", "12"))
     )
     models_dir_override: Path | None = None
 

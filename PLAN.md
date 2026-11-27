@@ -369,7 +369,7 @@ Search (`search.py`):
 - **Default `agent` mode** (zero local ML models):
   1. BM25 top 30 from `chunks_fts` (across `summary`, AST `function`/`class`/`window`, and `synthetic_query` chunks; filter stopwords, escape FTS5 special characters).
   2. Absolute confidence = `0.65 * query_term_coverage + 0.35 * bm25_conf` + trust/success/recency boosts; cut by `AGENT_MIN_SCORE = 0.42` (calibrated in Phase 3b).
-  3. **Catalog fallback**: if `len(hits) < top_k` (or all hits fall below `AGENT_MIN_SCORE`), attach up to `config.catalog_fallback_limit` (default 30) compact `CatalogEntry(id, language, title, tags)` rows so the connected AI agent can semantically match using its own intelligence.
+  3. **Catalog fallback**: if `hits == []` (no match above `AGENT_MIN_SCORE`), attach up to `config.catalog_fallback_limit` (default 12, ranked by query relevance) compact `CatalogEntry(id, language, title, tags)` rows so the connected AI agent can semantically match using its own intelligence.
 - **Optional `hybrid+rerank` mode** (requires `[local-embeddings]`):
   1. BM25 top 30 + Vector top 30 from `chunks_vec` (`WHERE embedding MATCH ? AND k = 30`).
   2. **RRF** per chunk: `score = Σ 1/(60 + rank)`; then roll up to scripts (max over chunks).

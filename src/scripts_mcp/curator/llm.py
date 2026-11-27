@@ -29,8 +29,12 @@ def extract_json_payload(raw: str) -> str:
 
     try:
         parsed = json.loads(text)
-        if isinstance(parsed, dict) and isinstance(parsed.get("result"), str):
-            text = parsed["result"].strip()
+        if isinstance(parsed, dict):
+            for key in ("result", "response"):
+                val = parsed.get(key)
+                if isinstance(val, str):
+                    text = val.strip()
+                    break
     except json.JSONDecodeError:
         pass
 
@@ -152,14 +156,14 @@ class CLIAgentCuratorLLM(CuratorLLM):
                 [
                     exe,
                     "-p",
+                    prompt,
                     "--output-format",
                     "json",
                     "--mode",
                     "plan",
                     "--sandbox",
-                    "--disable-slash-commands",
                 ],
-                prompt,
+                None,
             )
         if self.backend == "codex":
             exe = self._resolve_exe("codex")
