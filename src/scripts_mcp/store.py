@@ -18,6 +18,21 @@ from scripts_mcp.models import (
 )
 
 
+def safe_child(base: Path, name: str) -> Path:
+    """Resolve `name` as a direct, non-traversal child directory/file of `base`."""
+    if not name or name != name.strip() or "\x00" in name:
+        raise ValueError(f"Unsafe path component: {name!r}")
+    if name.startswith(".") or ".." in name or "/" in name or "\\" in name or ":" in name:
+        raise ValueError(f"Unsafe path component: {name!r}")
+    if Path(name).is_absolute():
+        raise ValueError(f"Unsafe path component: {name!r}")
+    base_resolved = base.resolve()
+    candidate = (base_resolved / name).resolve()
+    if candidate == base_resolved or not candidate.is_relative_to(base_resolved):
+        raise ValueError(f"Path escapes base directory: {name!r}")
+    return candidate
+
+
 def script_dir(config: Config, collection: str, slug: str) -> Path:
     """Return the directory for a script inside the library."""
     return config.library_dir / collection / slug

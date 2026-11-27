@@ -10,7 +10,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from scripts_mcp.chunking import chunk_script
+from scripts_mcp.chunking import build_all_chunks
 from scripts_mcp.config import (
     MINHASH_LSH_THRESHOLD,
     MINHASH_NUM_PERM,
@@ -35,7 +35,6 @@ from scripts_mcp.dedupe import (
 )
 from scripts_mcp.embed import EmbeddingService, has_fastembed
 from scripts_mcp.models import (
-    ChunkRecord,
     DepSpec,
     Language,
     ParamSpec,
@@ -131,30 +130,6 @@ def _is_binary(raw: bytes) -> bool:
     except UnicodeDecodeError:
         return True
     return False
-
-
-def _build_synthetic_query_chunk(
-    script_id: str,
-    ver: int,
-    synthetic_queries: list[str] | None,
-    entities: list[str] | None,
-) -> ChunkRecord | None:
-    parts = [q.strip() for q in (synthetic_queries or []) if q.strip()]
-    ent = [e.strip() for e in (entities or []) if e.strip()]
-    if not parts and not ent:
-        return None
-    text = "\n".join(parts)
-    if ent:
-        text = f"{text}\nEntities: {', '.join(ent)}" if text else f"Entities: {', '.join(ent)}"
-    return ChunkRecord(
-        script_id=script_id,
-        ver=ver,
-        kind="synthetic_query",
-        name="synthetic_queries",
-        start_line=1,
-        end_line=1,
-        text=text,
-    )
 
 
 def _resolve_embedder(
@@ -276,17 +251,16 @@ def save_script(
         parent_meta.deps = deps
         if tags:
             parent_meta.tags = tags
+        if synthetic_queries is not None:
+            parent_meta.synthetic_queries = [q.strip() for q in synthetic_queries if q.strip()]
+        if entities is not None:
+            parent_meta.entities = [e.strip() for e in entities if e.strip()]
         parent_meta.updated_at = now
         parent_meta.versions.append(ver_obj)
 
         upsert_script(conn, parent_meta)
         insert_version(conn, ver_obj)
-        chunks = chunk_script(parent_meta, content)
-        syn = _build_synthetic_query_chunk(
-            parent_meta.id, new_ver, synthetic_queries, entities
-        )
-        if syn is not None:
-            chunks.append(syn)
+        chunks = build_all_chunks(parent_meta, content)
         vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
         replace_chunks(conn, parent_meta.id, chunks, vectors=vectors)
         write_meta_mirror(config, parent_meta)
@@ -339,13 +313,12 @@ def save_script(
         source=source or config.agent,
         created_at=now,
         updated_at=now,
+        synthetic_queries=[q.strip() for q in (synthetic_queries or []) if q.strip()],
+        entities=[e.strip() for e in (entities or []) if e.strip()],
         versions=[ver_obj],
     )
 
-    chunks = chunk_script(meta, content)
-    syn = _build_synthetic_query_chunk(script_id, 1, synthetic_queries, entities)
-    if syn is not None:
-        chunks.append(syn)
+    chunks = build_all_chunks(meta, content)
     vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
 
     near_match = find_near_duplicate(
@@ -471,7 +444,8 @@ def reindex_library(
 ) -> int:
     """Re-chunk and re-index (FTS5 + optional vectors) all current script versions."""
     svc = _resolve_embedder(conn, config, embedder, embed_vectors=None)
-    recreate_vec_table(conn, config.embed_model, config.embed_dims)
+    if svc is not None:
+        recreate_vec_table(conn, config.embed_model, config.embed_dims)
 
     rows = conn.execute(
         """
@@ -489,7 +463,7 @@ def reindex_library(
         if ver_obj is None or not Path(ver_obj.path).is_file():
             continue
         content = Path(ver_obj.path).read_text(encoding="utf-8", errors="replace")
-        chunks = chunk_script(meta, content)
+        chunks = build_all_chunks(meta, content)
         vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
         replace_chunks(conn, meta.id, chunks, vectors=vectors)
         count += 1
@@ -524,7 +498,7 @@ def rebuild_index_from_disk(
             cur_ver = next((v for v in meta.versions if v.ver == meta.current_ver), None)
             if cur_ver is not None and Path(cur_ver.path).is_file():
                 content = Path(cur_ver.path).read_text(encoding="utf-8", errors="replace")
-                chunks = chunk_script(meta, content)
+                chunks = build_all_chunks(meta, content)
                 vectors = svc.embed_texts([c.text for c in chunks], batch_size=32) if svc else None
                 replace_chunks(conn, meta.id, chunks, vectors=vectors)
             count += 1

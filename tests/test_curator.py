@@ -219,3 +219,11 @@ def test_lock_backup_rotation_dry_run_and_schedule(tmp_path: Path) -> None:
     create_cmd = build_schtasks_create_cmd(Path("C:/tools/scripts-mcp.exe"))
     assert "/Create" in create_cmd and "02:00" in create_cmd
     assert "/Delete" in build_schtasks_delete_cmd()
+
+    # P1: proposal traversal must raise ValueError
+    conn2 = connect(cfg.db_path)
+    with pytest.raises(ValueError):
+        accept_proposal(conn2, cfg, "..")
+    with pytest.raises(ValueError):
+        reject_proposal(cfg, "..")
+    conn2.close()

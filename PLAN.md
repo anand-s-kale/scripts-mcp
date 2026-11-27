@@ -60,6 +60,8 @@ Output tokens are the expensive ones (about 5× input). The whole design is buil
 | D9 | Scripts are **versioned**, never overwritten. The curator writes **proposals**, never edits trusted scripts in place | Nothing that worked is lost. |
 | D10 | Curator defaults to **Agent-First** (connected agent via `curate_pending`/`apply_curation` MCP tools + skill, or headless CLI agents `claude` / `agy` / `codex` / `gemini` using existing quota). **Ollama** is opt-in (`--backend ollama`, `[ollama]` extra) | Uses existing agent subscriptions for intelligence instead of requiring a 6 GB local LLM; Ollama remains available for offline/air-gapped nightly runs. |
 
+> D3, D4, D5 and D10 were revised on branch `agy/agent-first-intelligence` (Agent-First intelligence, optional local ML extras). **Approved by the owner on 2026-11-27.**
+
 ---
 
 ## 3. Architecture
@@ -86,8 +88,7 @@ Output tokens are the expensive ones (about 5× input). The whole design is buil
    %USERPROFILE%\.scripts-mcp\library\...  (files)        %USERPROFILE%\.scripts-mcp\index.db
                    ▲                                                   ▲
                    └────────────── nightly curator (Task Scheduler) ───┘
-                                   Ollama local model: describe, group,
-                                   dedupe, generalise → proposals
+                                   Agent-First curator (connected agent / CLI / opt-in Ollama)
 ```
 
 ---
@@ -366,9 +367,9 @@ Embedding:
 
 Search (`search.py`):
 - **Default `agent` mode** (zero local ML models):
-  1. BM25 top 30 from `chunks_fts` (across `summary`, AST `function`/`class`/`window`, and `synthetic_query` chunks; escape FTS5 special characters).
-  2. Normalize BM25 ranks + apply `TRUST_MULTIPLIER`, `SUCCESS_BOOST`, `RECENCY_BOOST`, return up to `top_k` hits.
-  3. **Catalog fallback**: if `len(hits) < top_k`, attach up to `config.catalog_fallback_limit` (default 30) compact `CatalogEntry(id, language, title, tags)` rows so the connected AI agent can semantically match using its own intelligence.
+  1. BM25 top 30 from `chunks_fts` (across `summary`, AST `function`/`class`/`window`, and `synthetic_query` chunks; filter stopwords, escape FTS5 special characters).
+  2. Absolute confidence = `0.65 * query_term_coverage + 0.35 * bm25_conf` + trust/success/recency boosts; cut by `AGENT_MIN_SCORE = 0.42` (calibrated in Phase 3b).
+  3. **Catalog fallback**: if `len(hits) < top_k` (or all hits fall below `AGENT_MIN_SCORE`), attach up to `config.catalog_fallback_limit` (default 30) compact `CatalogEntry(id, language, title, tags)` rows so the connected AI agent can semantically match using its own intelligence.
 - **Optional `hybrid+rerank` mode** (requires `[local-embeddings]`):
   1. BM25 top 30 + Vector top 30 from `chunks_vec` (`WHERE embedding MATCH ? AND k = 30`).
   2. **RRF** per chunk: `score = Σ 1/(60 + rank)`; then roll up to scripts (max over chunks).

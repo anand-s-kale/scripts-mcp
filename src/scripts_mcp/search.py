@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 import sqlite3
 from datetime import UTC, datetime
 from typing import Literal, cast
@@ -17,7 +19,13 @@ from scripts_mcp.config import (
     TRUST_MULTIPLIER,
     Config,
 )
-from scripts_mcp.db import escape_fts_query, has_vec_table, log_event, serialize_f32
+from scripts_mcp.db import (
+    content_tokens,
+    escape_fts_query,
+    has_vec_table,
+    log_event,
+    serialize_f32,
+)
 from scripts_mcp.embed import EmbeddingService, has_fastembed, normalize_rerank_score
 from scripts_mcp.models import CatalogEntry, FindResponse, SearchHit
 
@@ -49,10 +57,23 @@ def _recency_factor(updated_at: str) -> float:
         return 0.0
 
 
-def _bm25_chunk_ranks(conn: sqlite3.Connection, query: str, limit: int = 30) -> dict[int, int]:
-    fts_query = escape_fts_query(query)
+_WORD_RE = re.compile(r"[a-z0-9_]+")
+
+
+def _bm25_chunk_scores(
+    conn: sqlite3.Connection,
+    query: str,
+    limit: int = 30,
+    *,
+    use_content_tokens: bool = False,
+) -> tuple[dict[int, int], dict[int, float]]:
+    if use_content_tokens:
+        q_tokens = content_tokens(query)
+        fts_query = " OR ".join(f'"{t}"' for t in q_tokens)
+    else:
+        fts_query = escape_fts_query(query)
     if not fts_query:
-        return {}
+        return {}, {}
     rows = conn.execute(
         """
         SELECT c.chunk_id, bm25(chunks_fts) AS rank_score
@@ -64,7 +85,27 @@ def _bm25_chunk_ranks(conn: sqlite3.Connection, query: str, limit: int = 30) -> 
         """,
         (fts_query, limit),
     ).fetchall()
-    return {int(row["chunk_id"]): idx for idx, row in enumerate(rows, start=1)}
+    ranks: dict[int, int] = {}
+    strengths: dict[int, float] = {}
+    for idx, row in enumerate(rows, start=1):
+        cid = int(row["chunk_id"])
+        ranks[cid] = idx
+        strengths[cid] = max(0.0, -float(row["rank_score"]))
+    return ranks, strengths
+
+
+def _bm25_chunk_ranks(conn: sqlite3.Connection, query: str, limit: int = 30) -> dict[int, int]:
+    ranks, _ = _bm25_chunk_scores(conn, query, limit=limit)
+    return ranks
+
+
+def _token_matches(q_tok: str, text_lower: str, words: set[str]) -> bool:
+    if q_tok in words or q_tok in text_lower:
+        return True
+    if len(q_tok) >= 5:
+        prefix = q_tok[:5]
+        return any(w.startswith(prefix) for w in words)
+    return False
 
 
 def _vector_chunk_ranks(
@@ -176,7 +217,14 @@ def find_scripts(
     use_vectors = active_mode in ("vector", "hybrid", "hybrid+rerank")
     svc = embedder or (EmbeddingService.for_config(config) if use_vectors else None)
 
-    bm25_ranks = _bm25_chunk_ranks(conn, task, limit=30) if active_mode != "vector" else {}
+    q_tokens = content_tokens(task) if active_mode == "agent" else []
+    bm25_strengths: dict[int, float] = {}
+    if active_mode != "vector":
+        bm25_ranks, bm25_strengths = _bm25_chunk_scores(
+            conn, task, limit=30, use_content_tokens=(active_mode == "agent")
+        )
+    else:
+        bm25_ranks = {}
     vec_ranks: dict[int, int] = {}
     if use_vectors and svc is not None:
         query_vec = svc.embed_query(task)
@@ -233,6 +281,7 @@ def find_scripts(
         f"""
         SELECT
             c.chunk_id,
+            c.text AS chunk_text,
             s.*,
             v.lines AS current_lines
         FROM chunks c
@@ -244,6 +293,8 @@ def find_scripts(
     ).fetchall()
 
     script_best_rrf: dict[str, float] = {}
+    script_best_bm25: dict[str, float] = {}
+    script_texts: dict[str, list[str]] = {}
     script_rows: dict[str, sqlite3.Row] = {}
     for r in rows:
         sid = str(r["id"])
@@ -252,6 +303,17 @@ def find_scripts(
         if sid not in script_best_rrf or sc > script_best_rrf[sid]:
             script_best_rrf[sid] = sc
             script_rows[sid] = r
+        bm_s = bm25_strengths.get(cid, 0.0)
+        if sid not in script_best_bm25 or bm_s > script_best_bm25[sid]:
+            script_best_bm25[sid] = bm_s
+        if sid not in script_texts:
+            script_texts[sid] = [
+                str(r["title"]),
+                str(r["description"]),
+                str(r["tags_json"] or ""),
+                str(r["deps_json"] or ""),
+            ]
+        script_texts[sid].append(str(r["chunk_text"] or ""))
 
     candidate_limit = RERANK_CANDIDATES if active_mode == "hybrid+rerank" else max(top_k, 10)
     candidate_ids = sorted(
@@ -310,6 +372,16 @@ def find_scripts(
             )
             for sid, logit in zip(candidate_ids, raw_logits, strict=False)
         }
+    elif active_mode == "agent":
+        base_scores = {}
+        denom = max(1, len(q_tokens))
+        for sid in candidate_ids:
+            combined = " ".join(script_texts.get(sid, [])).lower()
+            words = set(_WORD_RE.findall(combined))
+            matched = sum(1 for qt in q_tokens if _token_matches(qt, combined, words))
+            coverage = matched / denom
+            bm25_conf = 1.0 - math.exp(-script_best_bm25.get(sid, 0.0) / 6.0)
+            base_scores[sid] = 0.65 * coverage + 0.35 * bm25_conf
     else:
         max_rrf = max(script_best_rrf[sid] for sid in candidate_ids) or 1.0
         base_scores = {sid: script_best_rrf[sid] / max_rrf for sid in candidate_ids}
@@ -358,6 +430,8 @@ def find_scripts(
     scored_hits.sort(key=lambda h: h.score, reverse=True)
     if active_mode == "hybrid+rerank":
         filtered = [h for h in scored_hits if h.score >= config.min_score][:top_k]
+    elif active_mode == "agent":
+        filtered = [h for h in scored_hits if h.score >= config.agent_min_score][:top_k]
     else:
         filtered = scored_hits[:top_k]
 

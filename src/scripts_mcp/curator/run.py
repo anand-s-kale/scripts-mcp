@@ -22,7 +22,7 @@ from scripts_mcp.curator.llm import CuratorLLM, create_curator_llm
 from scripts_mcp.db import connect, fetch_script_meta, init_schema, upsert_script
 from scripts_mcp.ingest import save_script
 from scripts_mcp.models import utc_now_iso
-from scripts_mcp.store import write_meta_mirror
+from scripts_mcp.store import safe_child, write_meta_mirror
 
 
 class CuratorLockError(RuntimeError):
@@ -181,7 +181,7 @@ def accept_proposal(
     conn: sqlite3.Connection, config: Config, proposal_id: str
 ) -> dict[str, Any]:
     """Apply a pending proposal and remove it from proposals/."""
-    prop_dir = config.proposals_dir / proposal_id
+    prop_dir = safe_child(config.proposals_dir, proposal_id)
     pfile = prop_dir / "proposal.json"
     if not pfile.is_file():
         raise KeyError(f"Proposal not found: {proposal_id}")
@@ -229,7 +229,7 @@ def accept_proposal(
 
 def reject_proposal(config: Config, proposal_id: str) -> dict[str, Any]:
     """Delete a pending proposal without applying it."""
-    prop_dir = config.proposals_dir / proposal_id
+    prop_dir = safe_child(config.proposals_dir, proposal_id)
     if not prop_dir.is_dir():
         raise KeyError(f"Proposal not found: {proposal_id}")
     shutil.rmtree(prop_dir, ignore_errors=True)

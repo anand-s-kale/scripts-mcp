@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
 from dataclasses import dataclass
@@ -76,18 +77,26 @@ def evaluate_config(
     rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2",
     query_prefix: str = "",
     min_score: float = 0.08,
+    agent_min_score: float = 0.42,
 ) -> EvalMetrics:
     """Ingest fixtures into a temporary library and evaluate one search config."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
+        env_models = os.environ.get("SCRIPTS_MCP_MODELS_DIR")
+        models_dir = (
+            Path(env_models).expanduser().resolve()
+            if env_models
+            else Path.home() / ".scripts-mcp" / "models"
+        )
         cfg = Config(
             data_dir=tmp_path / ".scripts-mcp",
             embed_model=embed_model,
             rerank_model=rerank_model,
             query_prefix=query_prefix,
             min_score=min_score,
+            agent_min_score=agent_min_score,
             search_mode=mode,
-            models_dir_override=Path.home() / ".scripts-mcp" / "models",
+            models_dir_override=models_dir,
         )
         cfg.ensure_dirs()
         conn = connect(cfg.db_path)
@@ -170,12 +179,15 @@ def evaluate_config(
         )
 
 
-def format_eval_markdown(results: list[EvalMetrics], min_score: float) -> str:
+def format_eval_markdown(
+    results: list[EvalMetrics], min_score: float, agent_min_score: float = 0.42
+) -> str:
     """Format retrieval evaluation metrics as a Markdown report."""
     lines = [
         f"# Retrieval Evaluation Report ({date.today().isoformat()})",
         "",
         f"- `MIN_SCORE`: `{min_score}`",
+        f"- `AGENT_MIN_SCORE`: `{agent_min_score}`",
         "",
         "| Config | Recall@1 | Recall@3 | MRR | No-Match Acc | p50 (ms) | p95 (ms) |",
         "|---|---:|---:|---:|---:|---:|---:|",
@@ -199,6 +211,7 @@ def run_retrieval_eval(
     """Run retrieval eval across requested configurations and write Markdown report."""
     cfg = Config()
     ms = cfg.min_score if min_score is None else min_score
+    ams = cfg.agent_min_score
     queries = load_eval_queries(jsonl_path)
 
     matrix: list[tuple[str, SearchMode, str]] = [
@@ -232,10 +245,11 @@ def run_retrieval_eval(
                 fixtures_dir=fixtures_dir,
                 query_prefix=prefix,
                 min_score=ms,
+                agent_min_score=ams,
             )
         )
 
     report_path = out_path or Path(f"evals/results/{date.today().isoformat()}-retrieval.md")
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(format_eval_markdown(results, ms), encoding="utf-8")
+    report_path.write_text(format_eval_markdown(results, ms, ams), encoding="utf-8")
     return results, report_path

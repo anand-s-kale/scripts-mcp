@@ -156,3 +156,32 @@ def chunk_script(meta: ScriptMeta, content: str) -> list[ChunkRecord]:
 
     chunks.extend(code_chunks)
     return chunks
+
+
+def build_synthetic_query_chunk(meta: ScriptMeta) -> ChunkRecord | None:
+    """Build the synthetic_query chunk from persisted synthetic_queries and entities."""
+    parts = [q.strip() for q in meta.synthetic_queries if q.strip()]
+    ent = [e.strip() for e in meta.entities if e.strip()]
+    if not parts and not ent:
+        return None
+    text = "\n".join(parts)
+    if ent:
+        text = f"{text}\nEntities: {', '.join(ent)}" if text else f"Entities: {', '.join(ent)}"
+    return ChunkRecord(
+        script_id=meta.id,
+        ver=meta.current_ver,
+        kind="synthetic_query",
+        name="synthetic_queries",
+        start_line=1,
+        end_line=1,
+        text=text,
+    )
+
+
+def build_all_chunks(meta: ScriptMeta, content: str) -> list[ChunkRecord]:
+    """Build summary, AST/window code chunks, and optional synthetic_query chunk."""
+    chunks = chunk_script(meta, content)
+    syn = build_synthetic_query_chunk(meta)
+    if syn is not None:
+        chunks.append(syn)
+    return chunks

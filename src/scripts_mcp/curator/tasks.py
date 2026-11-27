@@ -6,25 +6,43 @@ import difflib
 import json
 import shutil
 import sqlite3
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
 from scripts_mcp.config import Config
-from scripts_mcp.curator.describe import (
-    DescribeResult,
-    _find_script_in_dir,
-    add_synthetic_query_chunk,
-)
-from scripts_mcp.curator.generalise import GeneraliseResult, _validate_candidate_in_sandbox
+from scripts_mcp.curator.describe import DescribeResult, _find_script_in_dir
+from scripts_mcp.curator.generalise import GeneraliseResult
 from scripts_mcp.curator.group import GroupDecision, ensure_taxonomy
 from scripts_mcp.db import fetch_script_meta, upsert_script
 from scripts_mcp.ingest import save_script
 from scripts_mcp.models import slugify, utc_now_iso
 from scripts_mcp.secrets import scan_secrets
-from scripts_mcp.store import script_dir, write_meta_mirror
+from scripts_mcp.store import safe_child, write_meta_mirror
+
+
+def _is_safe_script_id(sid: str) -> bool:
+    if not sid or sid != sid.strip() or "\x00" in sid:
+        return False
+    if ".." in sid or "\\" in sid or ":" in sid or sid.startswith(".") or sid.startswith("/"):
+        return False
+    return True
+
+
+def _is_safe_proposal_name(name: str) -> bool:
+    if not name or name != name.strip() or "\x00" in name:
+        return False
+    if (
+        name.startswith(".")
+        or ".." in name
+        or "/" in name
+        or "\\" in name
+        or ":" in name
+        or Path(name).is_absolute()
+    ):
+        return False
+    return True
 
 
 def export_curation_tasks(
@@ -33,7 +51,7 @@ def export_curation_tasks(
     *,
     max_items: int = 10,
 ) -> dict[str, Any]:
-    """Export pending inbox, uncategorised, and generalisation items for an AI agent to curate."""
+    """Export compact pending inbox, uncategorised, and unreviewed generalise paths."""
     taxonomy = ensure_taxonomy(config)
     inbox_items: list[dict[str, Any]] = []
     rejected_inbox: list[str] = []
@@ -52,7 +70,7 @@ def export_curation_tasks(
                 rejected_inbox.append(item_dir.name)
                 rej_dir = config.inbox_dir / "_rejected"
                 rej_dir.mkdir(parents=True, exist_ok=True)
-                dest = rej_dir / item_dir.name
+                dest = safe_child(rej_dir, item_dir.name)
                 if dest.exists():
                     shutil.rmtree(dest)
                 shutil.move(str(item_dir), str(dest))
@@ -66,8 +84,9 @@ def export_curation_tasks(
                 {
                     "item_id": item_dir.name,
                     "filename": script_file.name,
+                    "path": str(script_file),
+                    "lines": len(content.splitlines()),
                     "capture": capture,
-                    "code": content[:6000],
                 }
             )
 
@@ -87,7 +106,8 @@ def export_curation_tasks(
     ]
 
     gen_rows = conn.execute(
-        "SELECT id FROM scripts WHERE trust = 'trusted' "
+        "SELECT id FROM scripts "
+        "WHERE trust = 'trusted' AND COALESCE(generalise_reviewed_ver, 0) < current_ver "
         "ORDER BY uses DESC, updated_at DESC LIMIT ?",
         (max_items,),
     ).fetchall()
@@ -99,13 +119,14 @@ def export_curation_tasks(
         ver_obj = next((v for v in meta.versions if v.ver == meta.current_ver), None)
         if ver_obj is None or not Path(ver_obj.path).is_file():
             continue
-        code = Path(ver_obj.path).read_text(encoding="utf-8", errors="replace")
         generalise_items.append(
             {
                 "script_id": meta.id,
                 "language": meta.language,
                 "title": meta.title,
-                "code": code[:6000],
+                "current_ver": meta.current_ver,
+                "path": ver_obj.path,
+                "lines": ver_obj.lines,
             }
         )
 
@@ -124,8 +145,8 @@ def export_curation_tasks(
                     "params": ["str"],
                     "tags": ["str"],
                     "collection": "one from taxonomy",
-                    "synthetic_queries": ["3-5 natural language search phrasings"],
-                    "entities": ["libraries/tools/APIs"],
+                    "synthetic_queries": ["3-5 search phrasings"],
+                    "entities": ["libraries/APIs"],
                 }
             },
             "group": {
@@ -152,7 +173,7 @@ def apply_curation_results(
     *,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Validate and apply agent-produced curation JSON to inbox, collections, and proposals."""
+    """Validate and apply agent-produced curation JSON (proposals only, never auto-executes)."""
     taxonomy = ensure_taxonomy(config)
     summary: dict[str, Any] = {
         "dry_run": dry_run,
@@ -166,7 +187,11 @@ def apply_curation_results(
     inbox_map = results.get("inbox") or {}
     if isinstance(inbox_map, dict):
         for item_id, raw_desc in inbox_map.items():
-            item_dir = config.inbox_dir / str(item_id)
+            try:
+                item_dir = safe_child(config.inbox_dir, str(item_id))
+            except ValueError:
+                summary["errors"].append(f"inbox:{item_id}:unsafe_path")
+                continue
             script_file = _find_script_in_dir(item_dir) if item_dir.is_dir() else None
             if script_file is None:
                 summary["errors"].append(f"inbox:{item_id}:not_found")
@@ -193,17 +218,10 @@ def apply_curation_results(
                 params=desc.params,
                 tags=desc.tags,
                 source="agent-curator",
+                synthetic_queries=desc.synthetic_queries,
+                entities=desc.entities,
             )
             if res.id and res.status == "inbox":
-                add_synthetic_query_chunk(
-                    conn,
-                    config,
-                    res.id,
-                    1,
-                    desc.synthetic_queries,
-                    desc.entities,
-                )
-                conn.commit()
                 summary["ingested"].append(res.id)
                 shutil.rmtree(item_dir, ignore_errors=True)
             elif res.status == "duplicate":
@@ -214,26 +232,39 @@ def apply_curation_results(
     group_map = results.get("group") or {}
     if isinstance(group_map, dict):
         for sid, raw_grp in group_map.items():
+            sid_str = str(sid)
+            if not _is_safe_script_id(sid_str):
+                summary["errors"].append(f"group:{sid}:unsafe_id")
+                continue
             try:
                 decision = GroupDecision.model_validate(raw_grp)
             except ValidationError as exc:
-                summary["errors"].append(f"group:{sid}:{exc.error_count()}_validation_errors")
+                summary["errors"].append(f"group:{sid}: {exc.error_count()}_validation_errors")
                 continue
             if (
                 decision.new_collection_proposal
                 and decision.new_collection_proposal not in taxonomy
             ):
-                summary["proposed_collections"].append(decision.new_collection_proposal)
+                raw_prop = decision.new_collection_proposal
+                if not _is_safe_proposal_name(raw_prop):
+                    summary["errors"].append(f"group:{sid}:unsafe_collection_proposal")
+                    continue
+                col_slug = slugify(raw_prop)
+                try:
+                    prop_dir = safe_child(config.proposals_dir, f"new-col-{col_slug}")
+                except ValueError:
+                    summary["errors"].append(f"group:{sid}:unsafe_collection_proposal")
+                    continue
+                summary["proposed_collections"].append(col_slug)
                 if not dry_run:
-                    prop_dir = config.proposals_dir / f"new-col-{decision.new_collection_proposal}"
                     prop_dir.mkdir(parents=True, exist_ok=True)
                     (prop_dir / "proposal.json").write_text(
                         json.dumps(
                             {
                                 "id": prop_dir.name,
                                 "kind": "new_collection",
-                                "script_id": str(sid),
-                                "collection_name": decision.new_collection_proposal,
+                                "script_id": sid_str,
+                                "collection_name": col_slug,
                                 "created_at": utc_now_iso(),
                             },
                             indent=2,
@@ -241,9 +272,9 @@ def apply_curation_results(
                         encoding="utf-8",
                     )
             if decision.collection in taxonomy and decision.collection != "uncategorised":
-                summary["grouped"].append(f"{sid} -> {decision.collection}")
+                summary["grouped"].append(f"{sid_str} -> {decision.collection}")
                 if not dry_run:
-                    meta = fetch_script_meta(conn, str(sid))
+                    meta = fetch_script_meta(conn, sid_str)
                     if meta is not None:
                         meta.collection = decision.collection
                         meta.updated_at = utc_now_iso()
@@ -255,16 +286,27 @@ def apply_curation_results(
     gen_map = results.get("generalise") or {}
     if isinstance(gen_map, dict):
         for sid, raw_gen in gen_map.items():
+            sid_str = str(sid)
+            if not _is_safe_script_id(sid_str):
+                summary["errors"].append(f"generalise:{sid}:unsafe_id")
+                continue
             try:
                 gen = GeneraliseResult.model_validate(raw_gen)
             except ValidationError as exc:
                 summary["errors"].append(f"generalise:{sid}:{exc.error_count()}_validation_errors")
                 continue
-            if not gen.changed or not gen.code.strip():
-                continue
-            meta = fetch_script_meta(conn, str(sid))
+            meta = fetch_script_meta(conn, sid_str)
             if meta is None:
                 summary["errors"].append(f"generalise:{sid}:not_found")
+                continue
+
+            if not dry_run:
+                meta.generalise_reviewed_ver = meta.current_ver
+                upsert_script(conn, meta)
+                write_meta_mirror(config, meta)
+                conn.commit()
+
+            if not gen.changed or not gen.code.strip():
                 continue
             ver_obj = next((v for v in meta.versions if v.ver == meta.current_ver), None)
             if ver_obj is None or not Path(ver_obj.path).is_file():
@@ -282,54 +324,38 @@ def apply_curation_results(
             if not diff_text:
                 continue
 
-            sdir = script_dir(config, meta.collection, meta.slug)
-            test_file = sdir / "tests" / "test_script.py"
-            passed, reason = _validate_candidate_in_sandbox(
-                gen.code, meta.language, test_file if test_file.is_file() else None
-            )
-            if passed:
-                summary["generalise"]["auto_accepted"].append(meta.id)
-                if not dry_run:
-                    with tempfile.NamedTemporaryFile(
-                        "w", suffix=".py", encoding="utf-8", delete=False
-                    ) as tmp:
-                        tmp.write(gen.code)
-                        tmp_path = Path(tmp.name)
-                    try:
-                        save_script(
-                            conn,
-                            config,
-                            path=tmp_path,
-                            title=meta.title,
-                            description=meta.description,
-                            based_on=meta.id,
-                            source="agent-curator",
-                        )
-                    finally:
-                        tmp_path.unlink(missing_ok=True)
-            else:
-                summary["generalise"]["proposed"].append(meta.id)
-                if not dry_run:
-                    prop_id = f"gen-{slugify(meta.id)}"
-                    prop_dir = config.proposals_dir / prop_id
-                    prop_dir.mkdir(parents=True, exist_ok=True)
-                    cand_path = prop_dir / f"candidate{Path(ver_obj.path).suffix}"
-                    cand_path.write_text(gen.code, encoding="utf-8")
-                    (prop_dir / "patch.diff").write_text(diff_text, encoding="utf-8")
-                    (prop_dir / "proposal.json").write_text(
-                        json.dumps(
-                            {
-                                "id": prop_id,
-                                "kind": "generalise",
-                                "script_id": meta.id,
-                                "summary": gen.summary,
-                                "validation_note": reason,
-                                "candidate_path": str(cand_path),
-                                "created_at": utc_now_iso(),
-                            },
-                            indent=2,
-                        ),
-                        encoding="utf-8",
-                    )
+            # Never execute or auto-accept caller-supplied code over MCP/--apply-tasks;
+            # always write a proposal for explicit owner review.
+            prop_id = f"gen-{slugify(meta.id)}"
+            try:
+                prop_dir = safe_child(config.proposals_dir, prop_id)
+            except ValueError:
+                summary["errors"].append(f"generalise:{sid}:unsafe_proposal_id")
+                continue
+
+            summary["generalise"]["proposed"].append(meta.id)
+            if not dry_run:
+                prop_dir.mkdir(parents=True, exist_ok=True)
+                cand_path = prop_dir / f"candidate{Path(ver_obj.path).suffix}"
+                cand_path.write_text(gen.code, encoding="utf-8")
+                (prop_dir / "patch.diff").write_text(diff_text, encoding="utf-8")
+                (prop_dir / "proposal.json").write_text(
+                    json.dumps(
+                        {
+                            "id": prop_id,
+                            "kind": "generalise",
+                            "script_id": meta.id,
+                            "summary": gen.summary,
+                            "validation_note": (
+                                "Pending owner review (MCP/apply-tasks never auto-executes "
+                                "or auto-accepts)."
+                            ),
+                            "candidate_path": str(cand_path),
+                            "created_at": utc_now_iso(),
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
 
     return summary

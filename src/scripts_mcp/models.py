@@ -119,6 +119,9 @@ class ScriptMeta(BaseModel):
     consecutive_failures: int = 0
     last_success: str | None = None
     near_duplicate_of: str | None = None
+    synthetic_queries: list[str] = Field(default_factory=list)
+    entities: list[str] = Field(default_factory=list)
+    generalise_reviewed_ver: int = 0
     versions: list[ScriptVersion] = Field(default_factory=list)
 
 

@@ -75,6 +75,9 @@ class Config:
     min_score: float = field(
         default_factory=lambda: float(os.environ.get("SCRIPTS_MCP_MIN_SCORE", "0.08"))
     )
+    agent_min_score: float = field(
+        default_factory=lambda: float(os.environ.get("SCRIPTS_MCP_AGENT_MIN_SCORE", "0.42"))
+    )
     max_code_lines: int = field(
         default_factory=lambda: int(os.environ.get("SCRIPTS_MCP_MAX_CODE_LINES", "400"))
     )

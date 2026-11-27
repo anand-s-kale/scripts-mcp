@@ -88,6 +88,16 @@ uv run scripts-mcp curate --dry-run
 uv run scripts-mcp curate --export-tasks -
 ```
 
+### Upgrading from an existing library
+
+If you already built a library with `[local-embeddings]` (`chunks_vec`), a plain `uv sync` preserves your existing vector table and skips vector queries cleanly. To keep local hybrid+rerank search enabled after upgrading, run:
+
+```powershell
+uv sync --extra local-embeddings   # or: uv sync --all-extras
+```
+
+Set `SCRIPTS_MCP_SEARCH_MODE=hybrid+rerank` if you want local cross-encoder reranking instead of the default `agent` mode.
+
 ### Register as an MCP Server
 
 - **Claude Code:**
@@ -102,6 +112,8 @@ uv run scripts-mcp curate --export-tasks -
 
 ```powershell
 uv run ruff check
-uv run mypy src app
+uv run mypy src
 uv run pytest
+uv run --all-extras mypy src app
+uv run --all-extras pytest
 ```

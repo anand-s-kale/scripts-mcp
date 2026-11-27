@@ -172,18 +172,11 @@ def ingest_inbox(
             params=meta_desc.params,
             tags=meta_desc.tags,
             source="curator",
+            synthetic_queries=meta_desc.synthetic_queries,
+            entities=meta_desc.entities,
             embedder=svc,
         )
         if res.id and res.status == "inbox":
-            add_synthetic_query_chunk(
-                conn,
-                config,
-                res.id,
-                1,
-                meta_desc.synthetic_queries,
-                meta_desc.entities,
-                embedder=svc,
-            )
             conn.commit()
             report["ingested"].append(res.id)
             shutil.rmtree(item_dir, ignore_errors=True)
