@@ -78,6 +78,12 @@ class Config:
     agent_min_score: float = field(
         default_factory=lambda: float(os.environ.get("SCRIPTS_MCP_AGENT_MIN_SCORE", "0.42"))
     )
+    auto_copy_min_score: float = field(
+        default_factory=lambda: float(os.environ.get("SCRIPTS_MCP_AUTO_COPY_MIN_SCORE", "0.6"))
+    )
+    auto_copy_margin: float = field(
+        default_factory=lambda: float(os.environ.get("SCRIPTS_MCP_AUTO_COPY_MARGIN", "0.1"))
+    )
     max_code_lines: int = field(
         default_factory=lambda: int(os.environ.get("SCRIPTS_MCP_MAX_CODE_LINES", "400"))
     )

@@ -270,6 +270,7 @@ Each hit:
 - **No-match threshold**: if the best rerank score is below `config.MIN_SCORE` (start at 0.35, tune in Phase 3), return `hits: []` and the "write a new one" hint. Returning a weak match costs more tokens than it saves.
 - **Score normalization & ranking boosts**: Normalize raw cross-encoder logits (e.g. from `ms-marco-MiniLM-L-6-v2`) with a sigmoid (`1 / (1 + exp(-logit))`) into `(0, 1)` **before** applying `MIN_SCORE` and multiplicative trust boosts (`trusted` ×1.0, `inbox` ×0.7, `broken` excluded, `deprecated` excluded), so negative logits never invert the ranking; add a small boost for `success_rate` and recency. Keep the formula in `search.py` with constants in `config.py`.
 - Logs a `find` event with the query and the returned ids.
+- **Auto-copy (B, approved by the owner 2026-12-05):** optional `dest_dir`. In `agent` mode, when the top hit is `trusted`, scores ≥ `AUTO_COPY_MIN_SCORE` (0.6) and leads the runner-up by ≥ `AUTO_COPY_MARGIN` (0.1), the server copies it (same rules as `copy_script`) and adds `copied_id`, `copied{path,usage,deps,next}` to the reply; saves one model round trip. Copy failures (for example an existing file) never fail the find: they appear as `copy_error`. Without `dest_dir`, behaviour is unchanged. Thresholds are untuned; calibrate with the Phase 3 eval.
 
 ### 8.2 `get_script`
 ```

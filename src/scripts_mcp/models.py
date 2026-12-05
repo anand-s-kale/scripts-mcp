@@ -184,15 +184,6 @@ class CatalogEntry(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
-class FindResponse(BaseModel):
-    """MCP response payload for find_script."""
-
-    hits: list[SearchHit]
-    hint: str
-    catalog: list[CatalogEntry] = Field(default_factory=list)
-    mode: str = "agent"
-
-
 class CopyResponse(BaseModel):
     """MCP response payload for copy_script."""
 
@@ -200,6 +191,18 @@ class CopyResponse(BaseModel):
     usage: str | None = None
     deps: list[str] = Field(default_factory=list)
     next: str = "Edit only what differs, then run it."
+
+
+class FindResponse(BaseModel):
+    """MCP response payload for find_script."""
+
+    hits: list[SearchHit]
+    hint: str
+    catalog: list[CatalogEntry] = Field(default_factory=list)
+    mode: str = "agent"
+    copied_id: str | None = None
+    copied: CopyResponse | None = None
+    copy_error: str | None = None
 
 
 class SecretFinding(BaseModel):

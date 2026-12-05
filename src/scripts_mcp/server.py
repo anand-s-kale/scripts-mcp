@@ -15,6 +15,7 @@ from scripts_mcp.ingest import save_script as ingest_save_script
 from scripts_mcp.models import Language
 from scripts_mcp.search import find_scripts
 from scripts_mcp.store import (
+    auto_copy_top_hit,
     copy_script_to_dir,
     get_script_details,
     report_script_outcome,
@@ -54,6 +55,7 @@ def create_server(config: Config | None = None) -> MCPServer:
         collection: str | None,
         top_k: int,
         include_inbox: bool,
+        dest_dir: str | None,
     ) -> str:
         conn = connect(cfg.db_path)
         try:
@@ -66,7 +68,13 @@ def create_server(config: Config | None = None) -> MCPServer:
                 top_k=top_k,
                 include_inbox=include_inbox,
             )
-            return _compact_json(res.model_dump())
+            if dest_dir:
+                res = auto_copy_top_hit(conn, cfg, res, dest_dir)
+            data = res.model_dump()
+            for key in ("copied", "copied_id", "copy_error"):
+                if data.get(key) is None:
+                    data.pop(key, None)
+            return _compact_json(data)
         finally:
             conn.close()
 
@@ -77,13 +85,14 @@ def create_server(config: Config | None = None) -> MCPServer:
         collection: str | None = None,
         top_k: int = 3,
         include_inbox: bool = False,
+        dest_dir: str | None = None,
     ) -> str:
         """Search the script library BEFORE writing a new script.
 
-        Call copy_script if a hit or catalog entry fits.
+        Pass dest_dir to auto-copy a confident trusted match; else call copy_script.
         """
         return await asyncio.to_thread(
-            _find_sync, task, language, collection, top_k, include_inbox
+            _find_sync, task, language, collection, top_k, include_inbox, dest_dir
         )
 
     def _get_sync(id: str, include_code: bool, version: int | None) -> str:

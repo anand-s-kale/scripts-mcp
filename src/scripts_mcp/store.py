@@ -12,6 +12,7 @@ from scripts_mcp.db import fetch_script_meta, log_event, resolve_alias, upsert_s
 from scripts_mcp.models import (
     CollectionCount,
     CopyResponse,
+    FindResponse,
     ScriptMeta,
     TrustState,
     utc_now_iso,
@@ -180,6 +181,40 @@ def copy_script_to_dir(
         path=str(dest_path),
         usage=meta.usage,
         deps=[f"{d.name}{d.version or ''}" for d in meta.deps],
+    )
+
+
+def auto_copy_top_hit(
+    conn: sqlite3.Connection,
+    config: Config,
+    res: FindResponse,
+    dest_dir: str | Path,
+) -> FindResponse:
+    """Copy the top hit into dest_dir when it is a confident, unambiguous, trusted match.
+
+    Saves a model round trip (find then copy). Never raises: failures are reported in
+    ``copy_error`` and the original hits are left untouched.
+    """
+    if res.mode != "agent" or not res.hits:
+        return res
+    top = res.hits[0]
+    runner_up = res.hits[1].score if len(res.hits) > 1 else 0.0
+    if (
+        top.trust != "trusted"
+        or top.score < config.auto_copy_min_score
+        or top.score - runner_up < config.auto_copy_margin
+    ):
+        return res
+    try:
+        copied = copy_script_to_dir(conn, config, top.id, dest_dir)
+    except (KeyError, ValueError, FileExistsError, OSError) as exc:
+        return res.model_copy(update={"copy_error": str(exc)})
+    return res.model_copy(
+        update={
+            "copied_id": top.id,
+            "copied": copied,
+            "hint": f"Copied {top.id} to {copied.path}. Edit only what differs; do not retype.",
+        }
     )
 
 
